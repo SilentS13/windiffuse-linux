@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "showWhenPaused": true,
+  "postProcessing": "blur",
+  "noiseScale": 0.8,
+  "speedMin": 0.05,
+  "speedMax": 0.5,
+  "brightness": 0,
+  "saturation": 1,
+  "opacity": 1,
+  "fps": 30,
+  "beatReactivity": true,
+  "beatStrength": 0.5,
+  "pauseOnFullscreen": true,
+  "renderScale": 0.5,
+  "performanceMode": true,
+  "background": "",
+  "backgroundColor": "#0b101c"
+}
