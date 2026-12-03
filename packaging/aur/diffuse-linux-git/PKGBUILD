@@ -1,0 +1,37 @@
+# Maintainer: Vineet Shinde <99042262+SilentS13@users.noreply.github.com>
+# Run `makepkg --printsrcinfo > .SRCINFO` before pushing to the AUR.
+pkgname=diffuse-linux-git
+pkgver=r0.g0000000
+pkgrel=1
+pkgdesc='Live wallpaper that turns album artwork into slow, fluid motion (Quickshell, Wayland, git)'
+arch=('any')
+url='https://github.com/SilentS13/windfuse-for-pond-linux'
+license=('MIT')
+depends=('quickshell')
+optdepends=(
+  'python: wallpaper lyrics'
+  'python-numpy: live beat detection'
+  'pulseaudio-utils: live beat detection (parec monitor source)'
+  'qt6-shadertools: rebuild the shaders'
+)
+provides=('diffuse-linux')
+conflicts=('diffuse-linux')
+source=("$pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/$pkgname"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+package() {
+  local src="$srcdir/$pkgname"
+  install -Dm755 "$src/bin/diffuse" "$pkgdir/usr/bin/diffuse"
+  install -d "$pkgdir/usr/share/diffuse"
+  cp -R "$src/shell" "$pkgdir/usr/share/diffuse/shell"
+  install -Dm644 "$src/config/example-config.json" \
+    "$pkgdir/usr/share/diffuse/example-config.json"
+  install -Dm644 "$src/packaging/systemd/diffuse.service" \
+    "$pkgdir/usr/lib/systemd/user/diffuse.service"
+  install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

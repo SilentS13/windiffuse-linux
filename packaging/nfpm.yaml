@@ -1,0 +1,44 @@
+# nfpm manifest for the .deb and .rpm builds.
+# VERSION and ARCH are supplied by the release workflow:
+#   VERSION=1.4.2 ARCH=all    nfpm package -f packaging/nfpm.yaml -p deb
+#   VERSION=1.4.2 ARCH=noarch nfpm package -f packaging/nfpm.yaml -p rpm
+name: diffuse-linux
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: x11
+priority: optional
+maintainer: Vineet Shinde <99042262+SilentS13@users.noreply.github.com>
+vendor: Diffuse
+homepage: https://github.com/SilentS13/windfuse-for-pond-linux
+license: MIT
+description: |
+  Live wallpaper that turns the artwork of the song you are playing into a
+  slow, fluid motion. A Wayland port of Diffuse, rendered with Quickshell from
+  MPRIS metadata, with blur and fluted-glass post modes, live beat detection
+  and wallpaper lyrics.
+
+# Weak dependencies only: Quickshell is rarely in the distro repos, and the
+# shell must stay installable without pulling a runtime from nowhere.
+recommends:
+  - quickshell
+  - python3
+  - python3-numpy
+  - pulseaudio-utils
+
+contents:
+  - src: bin/diffuse
+    dst: /usr/bin/diffuse
+    file_info:
+      mode: 0755
+  - src: shell
+    dst: /usr/share/diffuse/shell
+  - src: config/example-config.json
+    dst: /usr/share/diffuse/example-config.json
+  - src: packaging/systemd/diffuse.service
+    dst: /usr/lib/systemd/user/diffuse.service
+  - src: LICENSE
+    dst: /usr/share/licenses/diffuse-linux/LICENSE
+  - src: README.md
+    dst: /usr/share/doc/diffuse-linux/README.md

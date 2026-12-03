@@ -1,0 +1,79 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(date -u +%Y.%m.%d)-dev"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building $version"
+
+      - name: Install nfpm
+        run: |
+          curl -fsSL -o /tmp/nfpm.deb \
+            https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_amd64.deb
+          sudo dpkg -i /tmp/nfpm.deb
+          nfpm --version
+
+      - name: Build source tarball
+        run: git archive --prefix=diffuse-linux/ -o diffuse-linux.tar.gz HEAD
+
+      - name: Build .deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ARCH=all nfpm package -f packaging/nfpm.yaml -p deb
+
+      - name: Build .rpm
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ARCH=noarch nfpm package -f packaging/nfpm.yaml -p rpm
+
+      - name: Checksums
+        run: |
+          ls -l diffuse-linux.tar.gz ./*.deb ./*.rpm
+          sha256sum diffuse-linux.tar.gz ./*.deb ./*.rpm > checksums.txt
+          cat checksums.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: diffuse-linux-${{ steps.version.outputs.version }}
+          path: |
+            diffuse-linux.tar.gz
+            *.deb
+            *.rpm
+            checksums.txt
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            diffuse-linux.tar.gz
+            *.deb
+            *.rpm
+            checksums.txt

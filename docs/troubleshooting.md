@@ -1,0 +1,35 @@
+# Troubleshooting
+
+**Plain desktop, no fluid.**
+Confirm a player is publishing MPRIS (`playerctl status`), then run
+`diffuse status`. If `enabled` is `false`, run `diffuse enable`.
+
+**Still plain while music plays.**
+Another background daemon (`swww`, `swaybg`, `hyprpaper`) may be drawing over
+the layer. Run only one wallpaper client.
+
+**No beats.**
+Check `pactl list short sources` for a `.monitor` source and that
+`python3 -c "import numpy"` succeeds. Beat detection reads what the default
+sink is playing.
+
+**No lyrics.**
+Enable them (`diffuse lyrics on`) and check `diffuse status` for
+`lyricsSynced` and `lyricsLines`. The providers need network access, and some
+tracks only have plain (unsynced) lyrics, which are not shown.
+
+**Apple Music returns nothing.**
+Check the token precedence in
+[configuration](configuration.md#apple-music-token). A missing or expired
+MusicKit token makes that provider silently fall back to the others.
+
+**High CPU.**
+Keep `performanceMode: true`, lower `fps` or `renderScale`.
+
+**Shader errors after editing.**
+Rerun `./build-shaders.sh` (needs Qt 6 `qsb`).
+
+**Quickshell crashes on start.**
+Check `qs --version` against your Qt version. A Quickshell built against a
+different Qt 6 patch release than the system one will abort at startup; install
+a matching build.

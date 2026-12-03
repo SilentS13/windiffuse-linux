@@ -1,0 +1,39 @@
+name: checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          for script in install.sh uninstall.sh build-shaders.sh \
+                        bin/diffuse packaging/install-latest.sh; do
+            echo "bash -n $script"
+            bash -n "$script"
+          done
+
+      - name: Python syntax
+        run: python3 -m py_compile shell/lyrics/fetch.py
+
+      - name: Config is valid JSON
+        run: python3 -c "import json; json.load(open('config/example-config.json'))"
+
+      - name: Validate nfpm manifest
+        run: |
+          curl -fsSL -o /tmp/nfpm.deb \
+            https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_amd64.deb
+          sudo dpkg -i /tmp/nfpm.deb
+          VERSION=0.0.0 ARCH=all nfpm package -f packaging/nfpm.yaml -p deb
+          VERSION=0.0.0 ARCH=noarch nfpm package -f packaging/nfpm.yaml -p rpm

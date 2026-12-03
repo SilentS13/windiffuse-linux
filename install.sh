@@ -42,5 +42,5 @@ echo
 echo "Try it:  diffuse"
 echo "Status:  diffuse status"
 echo
-echo "Autostart: see the README (niri spawn-at-startup, Hyprland exec-once,"
+echo "Autostart: see docs/install.md (niri spawn-at-startup, Hyprland exec-once,"
 echo "or the systemd unit in contrib/diffuse.service)."
