@@ -16,8 +16,27 @@ else is optional polish.
 | `python3-numpy` | live beat detection | `python3-numpy` / `python-numpy` |
 | Qt 6 `qsb` | rebuilding shaders | `qt6-shadertools` |
 
-X11 and GNOME's mutter are **not** supported: neither implements
-`wlr-layer-shell`, so the wallpaper has nowhere to draw.
+## Compositor support
+
+Diffuse draws the fluid and lyrics into a background layer surface, so the
+compositor must implement `zwlr_layer_shell_v1`. Linux has no cross-desktop
+wallpaper API — each desktop owns its background — which is why support
+depends on the compositor, not the distribution.
+
+| Compositor session | Status | Notes |
+| --- | --- | --- |
+| niri, Sway, Hyprland, river, Wayfire, labwc | Supported | Full fluid, beats and lyrics |
+| KDE Plasma 6 on Wayland (KWin) | Supported | KWin implements `wlr-layer-shell` |
+| COSMIC Wayland (`cosmic-comp`) | Supported | Full fluid, beats and lyrics |
+| GNOME (mutter), Wayland or X11 | Not supported | No `wlr-layer-shell`; `diffuse` explains and exits |
+| Cinnamon (Muffin), Pantheon, Budgie 10 | Not supported | GNOME-stack compositors without layer-shell |
+| Any X11 session (XFCE, MATE, KDE/X11, i3, …) | Not supported | The protocol is Wayland-only; the root window belongs to the DE |
+
+On GNOME, log into a supported session instead — niri, Sway, Hyprland and
+river can be installed alongside GNOME and selected from the display manager.
+There is no GNOME mode: animating the GNOME background would require a GNOME
+Shell extension, which is a separate project. To check a compositor yourself,
+`wayland-info | grep layer_shell` reports whether the protocol is exposed.
 
 Quickshell is in the Arch repositories. Fedora has it in a community COPR,
 and Debian/Ubuntu generally needs a source build — check

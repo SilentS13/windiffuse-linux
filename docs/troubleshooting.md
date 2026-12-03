@@ -4,8 +4,13 @@
 GNOME's mutter does not implement `wlr-layer-shell`, so there is no
 background layer to draw into. This is not an Arch or Quickshell problem and
 there is no GNOME mode; log into a niri, Sway, Hyprland or river session
-instead (they can be installed alongside GNOME). The launcher and installer
-now print this explanation when they detect GNOME.
+instead (they can be installed alongside GNOME), or KDE Plasma 6 / COSMIC on
+Wayland. See [compositor support](install.md#compositor-support). The
+launcher and installer print this explanation when they detect GNOME.
+
+**`diffuse` says X11 is not supported.**
+`wlr-layer-shell` is a Wayland protocol, so no X11 session works — including
+XFCE, MATE and KDE on X11. Log into a supported Wayland session.
 
 **Plain desktop, no fluid.**
 Confirm a player is publishing MPRIS (`playerctl status`), then run

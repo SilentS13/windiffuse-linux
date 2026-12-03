@@ -44,9 +44,11 @@ cd diffuse-linux
 diffuse               # run in the foreground, Ctrl+C to stop
 ```
 
-You need Wayland with `wlr-layer-shell`, [Quickshell](https://quickshell.org)
-0.2+ and a player that publishes MPRIS. X11 and GNOME's mutter are not
-supported. `parec` + numpy enable beats; `python3` enables lyrics.
+You need a Wayland compositor with `wlr-layer-shell` (niri, Sway, Hyprland,
+river, KDE Plasma 6, COSMIC), [Quickshell](https://quickshell.org) 0.2+ and a
+player that publishes MPRIS. GNOME and X11 sessions are not supported —
+[see the compositor matrix](docs/install.md#compositor-support). `parec` +
+numpy enable beats; `python3` enables lyrics.
 
 [Install details and distro notes →](docs/install.md)
 
