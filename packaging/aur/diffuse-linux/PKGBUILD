@@ -5,7 +5,7 @@ pkgver=1.4.2
 pkgrel=1
 pkgdesc='Live wallpaper that turns album artwork into slow, fluid motion (Quickshell, Wayland)'
 arch=('any')
-url='https://github.com/SilentS13/windfuse-for-pond-linux'
+url='https://github.com/SilentS13/windiffuse-for-pond-linux'
 license=('MIT')
 depends=('quickshell')
 optdepends=(
@@ -14,9 +14,9 @@ optdepends=(
   'pulseaudio-utils: live beat detection (parec monitor source)'
   'qt6-shadertools: rebuild the shaders'
 )
-_archive='windfuse-for-pond-linux'
+_archive='windiffuse-for-pond-linux'
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('367acb4f4b33a976ab211384c4f2d2f51ea0218f06477e33919884af23959899')
+sha256sums=('1771cad663ac87042700da43738373e679da07633ebf548261a7fcb60262aaa0')
 
 package() {
   local src="$srcdir/$_archive-$pkgver"

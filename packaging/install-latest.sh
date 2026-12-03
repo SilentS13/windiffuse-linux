@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Download and install the latest Diffuse for Linux release.
 #
-#   curl -fsSL https://raw.githubusercontent.com/SilentS13/windfuse-for-pond-linux/main/packaging/install-latest.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/SilentS13/windiffuse-for-pond-linux/main/packaging/install-latest.sh | bash
 #   PREFIX=/usr/local bash install-latest.sh
 set -euo pipefail
 
-REPO="SilentS13/windfuse-for-pond-linux"
+REPO="SilentS13/windiffuse-for-pond-linux"
 PREFIX="${PREFIX:-$HOME/.local}"
 BASE="https://github.com/$REPO/releases/latest/download"
 

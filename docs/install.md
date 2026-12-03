@@ -28,19 +28,19 @@ Quickshell so they stay installable everywhere; install it first.
 ## Online installer (recommended)
 
 Builds are published to the
-[latest release](https://github.com/SilentS13/windfuse-for-pond-linux/releases/latest)
+[latest release](https://github.com/SilentS13/windiffuse-for-pond-linux/releases/latest)
 on every tag. The installer downloads the tarball, verifies its SHA-256
 against `checksums.txt`, and runs the normal install into `~/.local`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SilentS13/windfuse-for-pond-linux/main/packaging/install-latest.sh | bash
+curl -fsSL https://raw.githubusercontent.com/SilentS13/windiffuse-for-pond-linux/main/packaging/install-latest.sh | bash
 ```
 
 Use a different writable prefix with `PREFIX=...` (the script refuses `/`).
 Prefer to inspect first:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/SilentS13/windfuse-for-pond-linux/main/packaging/install-latest.sh
+curl -fsSLO https://raw.githubusercontent.com/SilentS13/windiffuse-for-pond-linux/main/packaging/install-latest.sh
 less install-latest.sh
 bash install-latest.sh
 ```
@@ -73,7 +73,7 @@ cd diffuse-linux && makepkg -si
 ## From source
 
 ```bash
-git clone https://github.com/SilentS13/windfuse-for-pond-linux.git diffuse-linux
+git clone https://github.com/SilentS13/windiffuse-for-pond-linux.git diffuse-linux
 cd diffuse-linux
 ./install.sh          # or: PREFIX=~/.local ./install.sh
 ```

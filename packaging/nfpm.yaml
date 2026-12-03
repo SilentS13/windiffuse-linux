@@ -11,7 +11,7 @@ section: x11
 priority: optional
 maintainer: Vineet Shinde <99042262+SilentS13@users.noreply.github.com>
 vendor: Diffuse
-homepage: https://github.com/SilentS13/windfuse-for-pond-linux
+homepage: https://github.com/SilentS13/windiffuse-for-pond-linux
 license: MIT
 description: |
   Live wallpaper that turns the artwork of the song you are playing into a

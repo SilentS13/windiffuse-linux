@@ -30,7 +30,7 @@ fade → 8× Kawase soften → domain-warped fbm → post.
 One-liner from the latest release (verifies the SHA-256 checksum):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/SilentS13/windfuse-for-pond-linux/main/packaging/install-latest.sh | bash
+curl -fsSL https://raw.githubusercontent.com/SilentS13/windiffuse-for-pond-linux/main/packaging/install-latest.sh | bash
 ```
 
 Packages are attached to every release — `.deb`, `.rpm`, source tarball — and
@@ -38,7 +38,7 @@ PKGBUILDs for the AUR live in [`packaging/aur`](packaging/aur). From a source
 checkout:
 
 ```bash
-git clone https://github.com/SilentS13/windfuse-for-pond-linux.git diffuse-linux
+git clone https://github.com/SilentS13/windiffuse-for-pond-linux.git diffuse-linux
 cd diffuse-linux
 ./install.sh          # or: PREFIX=~/.local ./install.sh
 diffuse               # run in the foreground, Ctrl+C to stop
