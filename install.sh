@@ -14,6 +14,13 @@ warn() { echo "install: warning: $*" >&2; }
 [[ -f "$REPO/shell/shell.qml" ]] || die "run this from a diffuse-linux checkout"
 command -v qs >/dev/null 2>&1 || die "Quickshell (qs) is not installed (https://quickshell.org)"
 
+desktop="${XDG_CURRENT_DESKTOP:-} ${XDG_SESSION_DESKTOP:-}"
+shopt -s nocasematch
+if [[ "$desktop" == *gnome* ]]; then
+  warn "GNOME (mutter) does not implement wlr-layer-shell; Diffuse needs niri, Sway, Hyprland or river"
+fi
+shopt -u nocasematch
+
 for shader in fade kawase post warp; do
   [[ -f "$REPO/shell/shaders/$shader.frag.qsb" ]] \
     || die "missing $shader.frag.qsb; run ./build-shaders.sh first"

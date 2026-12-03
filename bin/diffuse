@@ -27,6 +27,21 @@ command -v qs >/dev/null 2>&1 || {
   exit 1
 }
 
+require_supported_session() {
+  if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+    echo "diffuse: needs a Wayland session; X11 is not supported" >&2
+    exit 1
+  fi
+  local desktop="${XDG_CURRENT_DESKTOP:-} ${XDG_SESSION_DESKTOP:-}"
+  shopt -s nocasematch
+  if [[ "$desktop" == *gnome* ]]; then
+    echo "diffuse: GNOME (mutter) does not implement wlr-layer-shell, so the" >&2
+    echo "diffuse: wallpaper has nowhere to draw. Use niri, Sway, Hyprland or river." >&2
+    exit 1
+  fi
+  shopt -u nocasematch
+}
+
 usage() {
   cat <<EOF
 Usage: diffuse [command]
@@ -41,12 +56,15 @@ Usage: diffuse [command]
   diffuse lyrics <on|off>
   diffuse ipc <args>     Raw 'qs ipc -p <shell>' escape hatch
 
+Needs Wayland with wlr-layer-shell (niri, Sway, Hyprland, river).
+X11 and GNOME are not supported.
+
 Config:  \${XDG_CONFIG_HOME:-\$HOME/.config}/diffuse/config.json
 EOF
 }
 
 case "${1:-run}" in
-  run) shift; exec qs -p "$root" "$@" ;;
+  run) if (( $# > 0 )); then shift; fi; require_supported_session; exec qs -p "$root" "$@" ;;
   help|-h|--help) usage ;;
   toggle|enable|disable|mode|opacity|lyrics|status)
     sub="$1"; shift
@@ -56,5 +74,5 @@ case "${1:-run}" in
     shift
     exec qs ipc -p "$root" "$@"
     ;;
-  *) exec qs -p "$root" "$@" ;;
+  *) require_supported_session; exec qs -p "$root" "$@" ;;
 esac

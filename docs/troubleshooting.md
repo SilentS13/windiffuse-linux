@@ -1,5 +1,12 @@
 # Troubleshooting
 
+**`diffuse` exits immediately on GNOME.**
+GNOME's mutter does not implement `wlr-layer-shell`, so there is no
+background layer to draw into. This is not an Arch or Quickshell problem and
+there is no GNOME mode; log into a niri, Sway, Hyprland or river session
+instead (they can be installed alongside GNOME). The launcher and installer
+now print this explanation when they detect GNOME.
+
 **Plain desktop, no fluid.**
 Confirm a player is publishing MPRIS (`playerctl status`), then run
 `diffuse status`. If `enabled` is `false`, run `diffuse enable`.
