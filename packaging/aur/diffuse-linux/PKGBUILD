@@ -1,7 +1,7 @@
 # Maintainer: Vineet Shinde <99042262+SilentS13@users.noreply.github.com>
 # Run `updpkgsums` and `makepkg --printsrcinfo > .SRCINFO` before pushing to the AUR.
 pkgname=diffuse-linux
-pkgver=1.4.1
+pkgver=1.4.2
 pkgrel=1
 pkgdesc='Live wallpaper that turns album artwork into slow, fluid motion (Quickshell, Wayland)'
 arch=('any')
@@ -16,7 +16,7 @@ optdepends=(
 )
 _archive='windfuse-for-pond-linux'
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('39a021d47c65b95cdf844170a1c3f6790de823d818ccce223b9af0678e155534')
+sha256sums=('367acb4f4b33a976ab211384c4f2d2f51ea0218f06477e33919884af23959899')
 
 package() {
   local src="$srcdir/$_archive-$pkgver"
