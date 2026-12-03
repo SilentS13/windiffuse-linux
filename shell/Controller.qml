@@ -44,6 +44,7 @@ Singleton {
   property int lyricsOffsetMs: 0
   property bool lyricsHideWhenPaused: false
   property string lyricsProvider: "lyricsplus"
+  property string appleMusicToken: ""
 
   // Static backdrop shown whenever the fluid layer is not visible.
   property string background: ""
@@ -296,6 +297,7 @@ Singleton {
       background: root.background,
       backgroundColor: root.backgroundColor,
       lyricsProvider: root.lyricsProvider,
+      appleMusicToken: root.appleMusicToken,
       lyricsEnabled: root.lyricsEnabled,
       lyricsSize: root.lyricsSize,
       lyricsPosition: root.lyricsPosition,
@@ -334,6 +336,7 @@ Singleton {
     if (typeof data.background === "string") background = data.background;
     if (typeof data.backgroundColor === "string") backgroundColor = data.backgroundColor;
     if (["lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;
+    if (typeof data.appleMusicToken === "string") appleMusicToken = data.appleMusicToken.trim();
     if (typeof data.lyricsEnabled === "boolean") lyricsEnabled = data.lyricsEnabled;
     if (typeof data.lyricsSize === "number") lyricsSize = Math.max(14, Math.min(40, data.lyricsSize));
     if (typeof data.lyricsPosition === "number") lyricsPosition = Math.max(0.1, Math.min(0.9, data.lyricsPosition));
@@ -400,6 +403,11 @@ Singleton {
   onLyricsBlurChanged: saveTimer.restart()
   onLyricsOffsetMsChanged: saveTimer.restart()
   onLyricsHideWhenPausedChanged: saveTimer.restart()
+  onAppleMusicTokenChanged: {
+    saveTimer.restart();
+    // A new token may unlock Apple Music results for the current track.
+    if (root.lyricsEnabled && !root._applying) lyricsDebounce.restart();
+  }
   Timer {
     id: saveTimer
     interval: 400

@@ -1002,17 +1002,41 @@ def fetch_qqmusic(title, artist, duration_ms):
 # ---------------------------------------------------------------- Apple Music
 # Apple's lyrics API needs a MusicKit developer token (a JWT). Without one the
 # provider stays inert and the normal provider fallback is used. Supply it via
-# the APPLE_MUSIC_TOKEN env var or a token file (see apple_credentials()).
+# the settings UI / config file, the APPLE_MUSIC_TOKEN env var or a token file
+# (see apple_credentials()).
 APPLE_TOKEN_FILES = (
     "~/.config/diffuse/apple-music-token",
     # Pond's shell keeps the token beside its own settings too.
     "~/.config/pond-interface/apple-music-token",
 )
+# Settings files written by the two shells that embed this fetcher.
+APPLE_SETTINGS_FILES = (
+    "diffuse/config.json",
+    "pond-interface/diffuse.json",
+)
 APPLE_API = "https://amp-api.music.apple.com/v1/catalog"
+
+
+def apple_settings_token():
+    base = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".config")
+    for rel in APPLE_SETTINGS_FILES:
+        try:
+            with open(os.path.join(base, rel), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        token = str(data.get("appleMusicToken") or "").strip()
+        if token:
+            return token
+    return ""
 
 
 def apple_credentials():
     token = os.environ.get("APPLE_MUSIC_TOKEN", "").strip()
+    if not token:
+        token = apple_settings_token()
     if not token:
         for path in APPLE_TOKEN_FILES:
             try:

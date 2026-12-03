@@ -147,6 +147,7 @@ The file is watched, so edits apply immediately.
 | `background` | string | `""` | Optional static image (path or `file://` URL) behind the fluid |
 | `backgroundColor` | string | `"#0b101c"` | Solid backdrop color |
 | `lyricsProvider` | string | `"lyricsplus"` | Preferred provider: `lyricsplus`, `lrclib`, `netease`, `qqmusic`, `applemusic` |
+| `appleMusicToken` | string | `""` | MusicKit developer token used by the Apple Music provider |
 | `lyricsEnabled` | bool | `false` | Show synced lyrics over the wallpaper |
 | `lyricsSize` | number | `24` | Text size, 1080p-relative (14–40) |
 | `lyricsPosition` | number | `0.5` | Vertical center of the active line, 0 top – 1 bottom |
@@ -168,6 +169,8 @@ The file is watched, so edits apply immediately.
 
 ### Wallpaper lyrics
 
+![Wallpaper lyrics over the fluid](docs/lyrics.png)
+
 Set `lyricsEnabled` to `true` (or run `diffuse lyrics on`) to draw synced
 lyrics over the fluid. Lyrics come from LyricsPlus, LRCLIB, NetEase, QQ Music
 or Apple Music — `lyricsProvider` chooses the first one tried, the rest are
@@ -179,8 +182,11 @@ Apple Music style waiting dots fill long intros and instrumental breaks.
 Provider results are checked against the playing release: a sheet is rejected
 when it is labelled as a different version (`Acoustic`, `Live`, …) or its
 timings run past the track, so remixes and studio cuts stay on their own
-lyrics. Apple Music needs a MusicKit token in `APPLE_MUSIC_TOKEN` or
-`~/.config/diffuse/apple-music-token`; without one that provider is skipped.
+lyrics. Apple Music needs a MusicKit token, set as `appleMusicToken` in the
+config (or the settings page when embedded), in the `APPLE_MUSIC_TOKEN`
+environment variable, or in `~/.config/diffuse/apple-music-token`; without one
+that provider is skipped. The environment variable wins, then the config key,
+then the token file.
 
 ## IPC
 
