@@ -1,3 +1,5 @@
 *.qmlc
 *.jsc
 .qmlformat.ini
+__pycache__/
+*.pyc

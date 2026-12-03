@@ -38,6 +38,7 @@ Usage: diffuse [command]
   diffuse enable|disable
   diffuse mode <name>    blur | glass | none
   diffuse opacity <0.1-1>
+  diffuse lyrics <on|off>
   diffuse ipc <args>     Raw 'qs ipc -p <shell>' escape hatch
 
 Config:  \${XDG_CONFIG_HOME:-\$HOME/.config}/diffuse/config.json
@@ -47,7 +48,7 @@ EOF
 case "${1:-run}" in
   run) shift; exec qs -p "$root" "$@" ;;
   help|-h|--help) usage ;;
-  toggle|enable|disable|mode|opacity|status)
+  toggle|enable|disable|mode|opacity|lyrics|status)
     sub="$1"; shift
     exec qs ipc -p "$root" call diffuse "$sub" "$@"
     ;;

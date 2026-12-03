@@ -28,6 +28,23 @@ Singleton {
   property real renderScale: 0.5
   property bool performanceMode: true
 
+  // ---- wallpaper lyrics (Diffuse 1.4.0) ----
+  property bool lyricsEnabled: false
+  property real lyricsSize: 24
+  property real lyricsPosition: 0.5
+  property real lyricsOpacity: 1
+  property int lyricsContextLines: 1
+  property string lyricsAlignment: "center"
+  property bool lyricsMatchPalette: false
+  property bool lyricsWordSweep: true
+  property bool lyricsShadow: true
+  property string lyricsWeight: "bold"
+  property real lyricsGlow: 0.6
+  property real lyricsBlur: 1.0
+  property int lyricsOffsetMs: 0
+  property bool lyricsHideWhenPaused: false
+  property string lyricsProvider: "lyricsplus"
+
   // Static backdrop shown whenever the fluid layer is not visible.
   property string background: ""
   property string backgroundColor: "#0b101c"
@@ -41,7 +58,24 @@ Singleton {
   readonly property string artUrl: clean(activePlayer?.trackArtUrl)
   readonly property string title: clean(activePlayer?.trackTitle)
   readonly property string artist: clean(activePlayer?.trackArtist)
+  readonly property string album: clean(activePlayer?.trackAlbum)
   readonly property bool playing: activePlayer?.isPlaying ?? false
+  readonly property real durationMs: (activePlayer?.length ?? 0) * 1000
+  readonly property real playbackPositionMs: (activePlayer?.position ?? 0) * 1000
+  property double playbackStamp: Date.now()
+
+  // Re-anchor the extrapolation clock whenever MPRIS reports a new position.
+  Connections {
+    target: root.activePlayer
+    function onPositionChanged() { root.playbackStamp = Date.now(); }
+  }
+
+  // Extrapolated playback clock the overlay renders against (ms).
+  function lyricsClock() {
+    const base = root.playbackPositionMs;
+    if (!root.playing) return base;
+    return base + Math.max(0, Date.now() - root.playbackStamp);
+  }
 
   // A/B slots for the album-art crossfade.
   property string artA: ""
@@ -60,20 +94,43 @@ Singleton {
   // ---- animation clock (port of D3D11DiffuseRenderer.Render) ----
   property real scaledTime: 0
   property real speed: speedMin
-  property real beatPulse: 0
   property real currentBeat: 0
+  property real currentBeatGlow: 0
+  property real bpm: 0
+  property real bpmConfidence: 0
+  property real beatPhase: 0
 
   function tick(dt) {
     const target = root.playing ? root.speedMax : root.speedMin;
-    const speedBonus = root.beatPulse * root.beatStrength * 0.45;
-    const speedAlpha = 1 - Math.pow(1 - 0.025, dt * 60);
-    root.speed += (target + speedBonus - root.speed) * speedAlpha;
-    root.scaledTime = (root.scaledTime + dt * root.speed) % 10000;
+    let pulseTarget = 0;
+    let glowTarget = 0;
+    let speedBonus = 0;
 
-    root.beatPulse *= Math.exp(-dt * 5.2);
-    const beatTarget = root.beatPulse * root.beatStrength * 1.65;
-    const beatAlpha = Math.min(1, Math.max(0.18, 1 - Math.pow(1 - 0.38, dt * 60)));
-    root.currentBeat += (beatTarget - root.currentBeat) * beatAlpha;
+    // Tempo-matched pulse: the phase advances at the detected BPM and the
+    // envelope swells smoothly over the beat, then relaxes (Diffuse 1.4.0).
+    if (root.playing && root.bpm > 20 && root.bpmConfidence >= 0.25
+        && root.beatStrength > 0.001) {
+      root.beatPhase = (root.beatPhase + dt * (root.bpm / 60)) % 1;
+      const attackFrac = 0.18;
+      let envelope;
+      if (root.beatPhase < attackFrac) {
+        const u = root.beatPhase / attackFrac;
+        envelope = u * u * (3 - 2 * u);
+      } else {
+        const u = (root.beatPhase - attackFrac) / (1 - attackFrac);
+        envelope = Math.pow(0.5 + 0.5 * Math.cos(Math.PI * u), 1.35);
+      }
+      pulseTarget = envelope * root.beatStrength * 0.34;
+      glowTarget = envelope * root.beatStrength * 0.14;
+      speedBonus = envelope * root.beatStrength * 0.65;
+    }
+
+    root.scaledTime = (root.scaledTime + dt * root.speed) % 10000;
+    const speedAlpha = 1 - Math.pow(1 - 0.06, dt * 60);
+    const beatAlpha = Math.min(1, Math.max(0.14, 1 - Math.pow(1 - 0.24, dt * 60)));
+    root.speed += (target + speedBonus - root.speed) * speedAlpha;
+    root.currentBeat += (pulseTarget - root.currentBeat) * beatAlpha;
+    root.currentBeatGlow += (glowTarget - root.currentBeatGlow) * beatAlpha;
   }
 
   // ---- visibility ----
@@ -135,9 +192,81 @@ Singleton {
     running: root.beatReactivity && root.active && root.playing
     stdout: SplitParser {
       onRead: line => {
-        const value = parseFloat(line);
-        if (!isNaN(value))
-          root.beatPulse = Math.max(root.beatPulse, Math.min(1, value));
+        try {
+          const data = JSON.parse(line);
+          if (typeof data.bpm === "number") root.bpm = data.bpm;
+          if (typeof data.confidence === "number")
+            root.bpmConfidence = Math.max(0, Math.min(1, data.confidence));
+        } catch (e) { /* ignore non-JSON diagnostics */ }
+      }
+    }
+  }
+
+  // ---- wallpaper lyrics ----
+  property var lyricsLines: []
+  property bool lyricsSynced: false
+  property bool lyricsWordTiming: false
+  property bool lyricsDuet: false
+  property string lyricsProviderUsed: ""
+  readonly property string lyricsTrackKey: title + "|" + artist + "|" + album
+
+  function clearLyrics() {
+    lyricsLines = [];
+    lyricsSynced = false;
+    lyricsWordTiming = false;
+    lyricsDuet = false;
+    lyricsProviderUsed = "";
+  }
+
+  function fetchLyrics() {
+    if (!root.lyricsEnabled || root.title === "") {
+      root.clearLyrics();
+      return;
+    }
+    lyricsFetch.exec([
+      "python3", Quickshell.shellDir + "/lyrics/fetch.py",
+      "--title", root.title,
+      "--artist", root.artist,
+      "--album", root.album,
+      "--duration", String(Math.round(root.durationMs)),
+      "--provider", root.lyricsProvider,
+      "--track-key", root.lyricsTrackKey
+    ]);
+  }
+
+  // Debounce track changes so quick skips don't spam the providers.
+  Timer {
+    id: lyricsDebounce
+    interval: 350
+    onTriggered: root.fetchLyrics()
+  }
+  onLyricsTrackKeyChanged: if (root.lyricsEnabled) lyricsDebounce.restart()
+  onLyricsProviderChanged: {
+    if (root.lyricsEnabled) lyricsDebounce.restart();
+    saveTimer.restart();
+  }
+  onLyricsEnabledChanged: {
+    if (root.lyricsEnabled) lyricsDebounce.restart();
+    else { lyricsFetch.running = false; root.clearLyrics(); }
+    saveTimer.restart();
+  }
+
+  Process {
+    id: lyricsFetch
+    command: []
+    stdout: StdioCollector {
+      onStreamFinished: {
+        let data;
+        try { data = JSON.parse(text); }
+        catch (e) { return; }
+        // Ignore results that arrived after the track already moved on.
+        const key = data.trackKey || "";
+        if (key !== "" && key !== root.lyricsTrackKey) return;
+        root.lyricsLines = Array.isArray(data.lines) ? data.lines : [];
+        root.lyricsSynced = !!data.synced;
+        root.lyricsWordTiming = !!data.wordTiming;
+        root.lyricsDuet = !!data.duet;
+        root.lyricsProviderUsed = data.provider || "";
       }
     }
   }
@@ -165,7 +294,22 @@ Singleton {
       renderScale: root.renderScale,
       performanceMode: root.performanceMode,
       background: root.background,
-      backgroundColor: root.backgroundColor
+      backgroundColor: root.backgroundColor,
+      lyricsProvider: root.lyricsProvider,
+      lyricsEnabled: root.lyricsEnabled,
+      lyricsSize: root.lyricsSize,
+      lyricsPosition: root.lyricsPosition,
+      lyricsOpacity: root.lyricsOpacity,
+      lyricsContextLines: root.lyricsContextLines,
+      lyricsAlignment: root.lyricsAlignment,
+      lyricsMatchPalette: root.lyricsMatchPalette,
+      lyricsWordSweep: root.lyricsWordSweep,
+      lyricsShadow: root.lyricsShadow,
+      lyricsWeight: root.lyricsWeight,
+      lyricsGlow: root.lyricsGlow,
+      lyricsBlur: root.lyricsBlur,
+      lyricsOffsetMs: root.lyricsOffsetMs,
+      lyricsHideWhenPaused: root.lyricsHideWhenPaused
     };
   }
 
@@ -189,6 +333,21 @@ Singleton {
     if (typeof data.performanceMode === "boolean") performanceMode = data.performanceMode;
     if (typeof data.background === "string") background = data.background;
     if (typeof data.backgroundColor === "string") backgroundColor = data.backgroundColor;
+    if (["lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;
+    if (typeof data.lyricsEnabled === "boolean") lyricsEnabled = data.lyricsEnabled;
+    if (typeof data.lyricsSize === "number") lyricsSize = Math.max(14, Math.min(40, data.lyricsSize));
+    if (typeof data.lyricsPosition === "number") lyricsPosition = Math.max(0.1, Math.min(0.9, data.lyricsPosition));
+    if (typeof data.lyricsOpacity === "number") lyricsOpacity = Math.max(0.2, Math.min(1, data.lyricsOpacity));
+    if (typeof data.lyricsContextLines === "number") lyricsContextLines = Math.max(0, Math.min(2, Math.round(data.lyricsContextLines)));
+    if (["left", "center", "right"].includes(data.lyricsAlignment)) lyricsAlignment = data.lyricsAlignment;
+    if (typeof data.lyricsMatchPalette === "boolean") lyricsMatchPalette = data.lyricsMatchPalette;
+    if (typeof data.lyricsWordSweep === "boolean") lyricsWordSweep = data.lyricsWordSweep;
+    if (typeof data.lyricsShadow === "boolean") lyricsShadow = data.lyricsShadow;
+    if (["light", "regular", "semibold", "bold", "black"].includes(data.lyricsWeight)) lyricsWeight = data.lyricsWeight;
+    if (typeof data.lyricsGlow === "number") lyricsGlow = Math.max(0, Math.min(1, data.lyricsGlow));
+    if (typeof data.lyricsBlur === "number") lyricsBlur = Math.max(0, Math.min(2, data.lyricsBlur));
+    if (typeof data.lyricsOffsetMs === "number") lyricsOffsetMs = Math.max(-3000, Math.min(3000, Math.round(data.lyricsOffsetMs)));
+    if (typeof data.lyricsHideWhenPaused === "boolean") lyricsHideWhenPaused = data.lyricsHideWhenPaused;
     // New art may have been waiting for settings to arrive.
     if (artUrl !== "" && artB === "") { artA = artUrl; artB = artUrl; }
     _applying = false;
@@ -228,6 +387,19 @@ Singleton {
   onShowWhenPausedChanged: saveTimer.restart()
   onBackgroundChanged: saveTimer.restart()
   onBackgroundColorChanged: saveTimer.restart()
+  onLyricsSizeChanged: saveTimer.restart()
+  onLyricsPositionChanged: saveTimer.restart()
+  onLyricsOpacityChanged: saveTimer.restart()
+  onLyricsContextLinesChanged: saveTimer.restart()
+  onLyricsAlignmentChanged: saveTimer.restart()
+  onLyricsMatchPaletteChanged: saveTimer.restart()
+  onLyricsWordSweepChanged: saveTimer.restart()
+  onLyricsShadowChanged: saveTimer.restart()
+  onLyricsWeightChanged: saveTimer.restart()
+  onLyricsGlowChanged: saveTimer.restart()
+  onLyricsBlurChanged: saveTimer.restart()
+  onLyricsOffsetMsChanged: saveTimer.restart()
+  onLyricsHideWhenPausedChanged: saveTimer.restart()
   Timer {
     id: saveTimer
     interval: 400
@@ -267,8 +439,18 @@ Singleton {
         fps: root.fps,
         renderScale: root.renderScale,
         opacity: root.wallpaperOpacity,
-        beat: Math.round(root.beatPulse * 100) / 100
+        bpm: Math.round(root.bpm * 10) / 10,
+        bpmConfidence: Math.round(root.bpmConfidence * 100) / 100,
+        lyricsEnabled: root.lyricsEnabled,
+        lyricsProvider: root.lyricsProvider,
+        lyricsProviderUsed: root.lyricsProviderUsed,
+        lyricsSynced: root.lyricsSynced,
+        lyricsLines: root.lyricsLines.length
       });
+    }
+    function lyrics(value: string): bool {
+      root.lyricsEnabled = ["on", "true", "1"].includes(String(value).toLowerCase());
+      return root.lyricsEnabled;
     }
   }
 

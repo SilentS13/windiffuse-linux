@@ -12,12 +12,11 @@ layout(std140, binding = 0) uniform buf {
 layout(binding = 1) uniform sampler2D artA;
 layout(binding = 2) uniform sampler2D artB;
 
-// Port of Diffuse's fade.frag: converge fast where the two albums differ,
-// briefly hold where they are already nearly identical.
+// Port of Diffuse's fade.frag. The blend is time-based: every pixel follows the
+// same eased curve, so the whole image shifts colour together instead of
+// regions with small differences finishing early and leaving moving contours.
 void main() {
     vec4 a = texture(artA, qt_TexCoord0);
     vec4 b = texture(artB, qt_TexCoord0);
-    float diff = length(a.rgb - b.rgb);
-    float t = max(u_fade, min(0.01 / max(diff, 0.0001), 1.0));
-    fragColor = vec4(mix(a.rgb, b.rgb, t), 1.0) * qt_Opacity;
+    fragColor = vec4(mix(a.rgb, b.rgb, u_fade), 1.0) * qt_Opacity;
 }

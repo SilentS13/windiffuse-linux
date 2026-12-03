@@ -16,6 +16,7 @@ Item {
   property real fadeValue: 1
   property bool awaitingArt: false
   property real lastFrame: 0
+  property int ditherFrame: 0
 
   opacity: showing ? controller.wallpaperOpacity : 0
   visible: opacity > 0.001
@@ -31,6 +32,7 @@ Item {
       root.controller.tick(root.lastFrame === 0 ? interval / 1000
           : Math.min(0.2, (now - root.lastFrame) / 1000));
       root.lastFrame = now;
+      root.ditherFrame = (root.ditherFrame + 1) % 4096;
     }
   }
 
@@ -55,8 +57,8 @@ Item {
     cache: false
     onStatusChanged: root.maybeStartFade()
   }
-  ShaderEffectSource { id: artTexA; sourceItem: artA; hideSource: true; live: true }
-  ShaderEffectSource { id: artTexB; sourceItem: artB; hideSource: true; live: true }
+  ShaderEffectSource { id: artTexA; sourceItem: artA; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
+  ShaderEffectSource { id: artTexB; sourceItem: artB; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
 
   ShaderEffect {
     id: fadeFx
@@ -66,41 +68,41 @@ Item {
     property var artB: artTexB
     property real u_fade: root.fadeValue
   }
-  ShaderEffectSource { id: fadeTex; sourceItem: fadeFx; hideSource: true; live: true }
+  ShaderEffectSource { id: fadeTex; sourceItem: fadeFx; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
 
   // ---- soften buildup (levels from Diffuse: 0,1,1,2,2,3,3,4 x2) ----
   ShaderEffect { id: blur1; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: fadeTex; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 0; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft1; sourceItem: blur1; hideSource: true; live: true }
+  ShaderEffectSource { id: soft1; sourceItem: blur1; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur2; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft1; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 2; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft2; sourceItem: blur2; hideSource: true; live: true }
+  ShaderEffectSource { id: soft2; sourceItem: blur2; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur3; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft2; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 2; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft3; sourceItem: blur3; hideSource: true; live: true }
+  ShaderEffectSource { id: soft3; sourceItem: blur3; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur4; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft3; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 4; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft4; sourceItem: blur4; hideSource: true; live: true }
+  ShaderEffectSource { id: soft4; sourceItem: blur4; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur5; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft4; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 4; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft5; sourceItem: blur5; hideSource: true; live: true }
+  ShaderEffectSource { id: soft5; sourceItem: blur5; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur6; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft5; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 6; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft6; sourceItem: blur6; hideSource: true; live: true }
+  ShaderEffectSource { id: soft6; sourceItem: blur6; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur7; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft6; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 6; property real u_brightness: 0 }
-  ShaderEffectSource { id: soft7; sourceItem: blur7; hideSource: true; live: true }
+  ShaderEffectSource { id: soft7; sourceItem: blur7; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
   ShaderEffect { id: blur8; width: root.artSize; height: root.artSize; fragmentShader: "shaders/kawase.frag.qsb"
     property var src: soft7; property vector2d u_resolution: Qt.vector2d(root.artSize, root.artSize)
     property real u_level: 8; property real u_brightness: 0 }
-  ShaderEffectSource { id: softTex; sourceItem: blur8; hideSource: true; live: true }
+  ShaderEffectSource { id: softTex; sourceItem: blur8; hideSource: true; live: true; format: ShaderEffectSource.RGBA16F }
 
   // ---- precomputed noise for the domain warp ----
   // rand.png is from windiffuse (MIT, (c) 2026 Leonardo).
@@ -139,6 +141,7 @@ Item {
     sourceItem: warpFx
     hideSource: true
     live: true
+    format: ShaderEffectSource.RGBA16F
     textureSize: Qt.size(root.scaledWidth, root.scaledHeight)
   }
 
@@ -149,11 +152,13 @@ Item {
     fragmentShader: "shaders/post.frag.qsb"
     property var src: warpTex
     property vector2d u_resolution: Qt.vector2d(Math.max(1, root.width * 0.5), Math.max(1, root.height * 0.5))
-    property real u_brightness: root.controller.brightness * 0.05
+    property vector2d u_pixel: Qt.vector2d(Math.max(1, root.width), Math.max(1, root.height))
+    property real u_brightness: root.controller.brightness * 0.05 + root.controller.currentBeatGlow
     property real u_saturation: root.controller.saturation
     property real u_blurLevel: root.controller.postProcessing === "blur" ? 1 : 0
     property real u_glass: root.controller.postProcessing === "glass" ? 1 : 0
     property real u_numSegments: 16 * (root.width / Math.max(1, root.height))
+    property real u_ditherFrame: root.ditherFrame
   }
 
   Connections {
@@ -171,8 +176,9 @@ Item {
     target: root
     property: "fadeValue"
     from: 0; to: 1
-    duration: 1600
-    easing.type: Easing.InOutSine
+    // Diffuse 1.4.0: 1.4 s smootherstep-style blend across the whole image.
+    duration: 1400
+    easing.type: Easing.InOutQuint
   }
 
   function maybeStartFade() {

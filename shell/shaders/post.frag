@@ -12,9 +12,18 @@ layout(std140, binding = 0) uniform buf {
     float u_blurLevel;
     float u_glass;
     float u_numSegments;
+    vec2 u_pixel;
+    float u_ditherFrame;
 };
 
 layout(binding = 1) uniform sampler2D src;
+
+// Triangular +-1 LSB dither, fixed in screen space so it does not shimmer.
+float ditherHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
 
 vec3 finish(vec3 rgb) {
     float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -64,5 +73,22 @@ void main() {
            : u_blurLevel > 0.0 ? sampleBlur(qt_TexCoord0)
            : texture(src, qt_TexCoord0);
     c.rgb = finish(c.rgb * (1.0 + u_brightness));
+    // The 8-bit back buffer quantizes smooth gradients into steps. On an
+    // ultra-low-contrast field each level spans >100px, and a weak +-1 LSB
+    // dither only flips ~12% of pixels at the plateau edge, so the step still
+    // reads as a band. Per-channel decorrelated triangular dither at +-2 LSB
+    // keeps the longest flat run near the dither cell size instead of the
+    // band width, which removes it for both the eye and static screenshots.
+    vec2 pixel = floor(qt_TexCoord0 * u_pixel);
+    // A per-frame shift turns the dither into temporal noise: on the live screen
+    // the eye averages successive frames, so even the ~13px residual plateau of
+    // the static pattern disappears. On a still screenshot it is still +-2 LSB.
+    vec2 dpixel = pixel + vec2(u_ditherFrame * 13.0, u_ditherFrame * 7.0);
+    vec3 n = vec3(
+        ditherHash(dpixel)                    + ditherHash(dpixel + vec2(71.37,   0.0)) - 1.0,
+        ditherHash(dpixel + vec2(0.0, 71.37)) + ditherHash(dpixel + vec2(71.37,  71.37)) - 1.0,
+        ditherHash(dpixel + vec2(0.0,142.74)) + ditherHash(dpixel + vec2(71.37, 142.74)) - 1.0
+    );
+    c.rgb = clamp(c.rgb + n * (2.0 / 255.0), 0.0, 1.0);
     fragColor = vec4(c.rgb, 1.0) * qt_Opacity;
 }

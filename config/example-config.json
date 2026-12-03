@@ -15,5 +15,21 @@
   "renderScale": 0.5,
   "performanceMode": true,
   "background": "",
-  "backgroundColor": "#0b101c"
+  "backgroundColor": "#0b101c",
+
+  "lyricsProvider": "lyricsplus",
+  "lyricsEnabled": false,
+  "lyricsSize": 24,
+  "lyricsPosition": 0.5,
+  "lyricsOpacity": 1,
+  "lyricsContextLines": 1,
+  "lyricsAlignment": "center",
+  "lyricsMatchPalette": false,
+  "lyricsWordSweep": true,
+  "lyricsShadow": true,
+  "lyricsWeight": "bold",
+  "lyricsGlow": 0.6,
+  "lyricsBlur": 1.0,
+  "lyricsOffsetMs": 0,
+  "lyricsHideWhenPaused": false
 }

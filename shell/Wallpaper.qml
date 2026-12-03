@@ -29,4 +29,9 @@ PanelWindow {
     anchors.fill: parent
     controller: root.controller
   }
+
+  LyricsOverlay {
+    anchors.fill: parent
+    controller: root.controller
+  }
 }
