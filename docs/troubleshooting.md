@@ -35,6 +35,13 @@ Check the token precedence in
 [configuration](configuration.md#apple-music-token). A missing or expired
 MusicKit token makes that provider silently fall back to the others.
 
+**Cider lyrics do not appear.**
+Set the source to `cider`, make sure Cider itself is playing the track, and
+approve Diffuse in Cider's consent dialog. A denial is remembered until the next
+boot; to retry now, delete `~/.config/diffuse/cider-auth-denied` (and
+`cider-token` if one was stored). Cider must be running with its local API
+enabled.
+
 **High CPU.**
 Keep `performanceMode: true`, lower `fps` or `renderScale`.
 

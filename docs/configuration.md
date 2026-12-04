@@ -36,7 +36,7 @@ run Diffuse here.
 | `performanceMode` | bool | `true` | Sample a precomputed noise texture instead of hashing per pixel |
 | `background` | string | `""` | Optional static image (path or `file://` URL) behind the fluid |
 | `backgroundColor` | string | `"#0b101c"` | Solid backdrop color |
-| `lyricsProvider` | string | `"lyricsplus"` | Preferred provider: `lyricsplus`, `lrclib`, `netease`, `qqmusic`, `applemusic` |
+| `lyricsProvider` | string | `"lyricsplus"` | Preferred provider: `cider`, `lyricsplus`, `lrclib`, `netease`, `qqmusic`, `applemusic` |
 | `appleMusicToken` | string | `""` | MusicKit developer token used by the Apple Music provider |
 | `lyricsEnabled` | bool | `false` | Show synced lyrics over the wallpaper |
 | `lyricsSize` | number | `24` | Text size, 1080p-relative (14–40) |
@@ -86,5 +86,17 @@ order of precedence, from:
 3. `~/.config/diffuse/apple-music-token`
    (or `~/.config/pond-interface/apple-music-token`).
 
-Without a token that provider is skipped and the other four are used. The
+Without a token that provider is skipped and the other providers are used. The
 token is never included in the `diffuse status` output.
+
+## Cider token
+
+The Cider provider talks to Cider's local API on `127.0.0.1:10767`. The first
+time it is used with Cider as the player, Cider shows a consent dialog; approving
+it stores an `apptoken` in `~/.config/diffuse/cider-token` (mode `600`). Delete
+that file to revoke the token; the next lookup asks again. If Cider rejects a
+stored token (403 `UNAUTHORIZED_APP_TOKEN`), Diffuse forgets it automatically.
+A denied consent dialog is remembered until the next boot; delete
+`~/.config/diffuse/cider-auth-denied` to retry sooner. Cider is only queried
+when Cider is the player, and the token is never included in the
+`diffuse status` output.

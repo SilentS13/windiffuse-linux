@@ -12,7 +12,11 @@ Item {
 
   readonly property var lines: controller.lyricsLines
   readonly property int lineCount: lines ? lines.length : 0
+  // Duet sides only apply when the lyrics are centred. With a left/right
+  // alignment every line stays on the chosen side of the screen; splitting
+  // there would strand the second voice on the opposite edge.
   readonly property bool duet: controller.lyricsDuet
+      && controller.lyricsAlignment === "center"
   readonly property bool sweeping: controller.lyricsWordTiming && controller.lyricsWordSweep
 
   readonly property real textPx: Math.max(10, controller.lyricsSize * 2
@@ -23,6 +27,16 @@ Item {
 
   property real visibility: 0
   property color tint: "#ffffff"
+  // Readability: the rendered backdrop under the lyrics is sampled so the tint
+  // can fit light or dark text to a bright/dark wallpaper. `baseTint` is the
+  // palette result; `tint` is its contrast-fitted form.
+  property Item backdrop: null
+  property color baseTint: "#ffffff"
+  property string tintKey: ""
+  property real backdropLum: -1
+  property bool darkText: false
+  property rect sampleRegion: Qt.rect(0, 0, 1, 1)
+  property var pendingGrab: null
   property int paletteSerial: 0
   property real dotsY: 0
   property real dotsLevel: 0
@@ -43,6 +57,7 @@ Item {
 
   opacity: visibility * Math.min(1, controller.lyricsOpacity)
   visible: visibility > 0.001
+  Behavior on tint { ColorAnimation { duration: 450; easing.type: Easing.InOutQuad } }
 
   Timer {
     interval: 16
@@ -210,7 +225,9 @@ Item {
 
     const tops = ({});
     tops[anchor] = anchorTop;
-    let cursor = anchorTop;
+    // While the dots hold the active slot, stack earlier lines above the dots
+    // (not above the upcoming line), so they never share the dots' row.
+    let cursor = dotsAfter !== null ? dotsTop : anchorTop;
     for (let i = anchor - 1; i >= first; i--) {
       cursor -= root.gap + h(i);
       tops[i] = cursor;
@@ -321,8 +338,17 @@ Item {
       }
     }
 
+    // Waiting dots follow the same alignment-aware column as the line they lead
+    // into; columnLeft/columnWidth alone would pin them to the centred column.
+    const dotsAlign = root.hAlignFor(anchor);
+    const dotsWrapW = root.duet ? columnWidth * 0.8 : columnWidth;
+    const dotsX = dotsAlign === "left" ? (root.duet ? columnLeft : root.margin)
+        : dotsAlign === "right"
+            ? (root.duet ? columnLeft + columnWidth - dotsWrapW : width - root.margin - dotsWrapW)
+            : columnLeft;
+
     root.updateTint();
-    root.updateDots(position, dt, columnLeft, columnWidth, dotsAfter, dotsFrom, dotsTo,
+    root.updateDots(position, dt, dotsX, dotsWrapW, dotsAlign, dotsAfter, dotsFrom, dotsTo,
         dotsShowing, dotsH);
   }
 
@@ -339,7 +365,7 @@ Item {
     return t * t * (3 - 2 * t);
   }
 
-  function updateDots(position, dt, columnLeft, columnWidth, dotsAfter, from, to,
+  function updateDots(position, dt, columnLeft, columnWidth, align, dotsAfter, from, to,
       showing, dotsH) {
     const visibleNow = root.dotsLevel > 0.01;
     for (let k = 0; k < 3; k++) {
@@ -350,8 +376,6 @@ Item {
       const size = root.textPx * 0.6;
       const spacing = size * 0.55;
       const groupWidth = 3 * size + 2 * spacing;
-      const align = dotsAfter === -2147483648 ? "center"
-          : root.hAlignFor(Math.min(root.lineCount - 1, dotsAfter + 1));
       const originX = align === "left" ? columnLeft
           : align === "right" ? columnLeft + columnWidth
           : columnLeft + columnWidth / 2;
@@ -401,6 +425,140 @@ Item {
     }
   }
 
+  // ---- adaptive contrast (backdrop sampling) ----
+  // Grab the rendered backdrop at low resolution while lyrics are showing,
+  // measure the luminance under the text column, and fit the tint for light or
+  // dark text. Hysteresis keeps the animated background from flickering it.
+  Timer {
+    id: contrastTimer
+    interval: 1500
+    repeat: true
+    triggeredOnStart: true
+    running: root.visible && root.wanted && root.backdrop !== null
+    onTriggered: root.sampleBackdrop()
+  }
+
+  Image {
+    id: lumImage
+    visible: false
+    asynchronous: false
+    cache: false
+    onStatusChanged: if (status === Image.Ready) lumCanvas.requestPaint()
+  }
+
+  Canvas {
+    id: lumCanvas
+    width: 64
+    height: 36
+    visible: false
+
+    onPaint: {
+      const ctx = getContext("2d");
+      ctx.clearRect(0, 0, width, height);
+      if (lumImage.status !== Image.Ready) return;
+      try { ctx.drawImage(lumImage, 0, 0, width, height); } catch (e) { return; }
+      let data;
+      try { data = ctx.getImageData(0, 0, width, height).data; } catch (e) { return; }
+      const reg = root.sampleRegion;
+      const x0 = Math.max(0, Math.floor(reg.x * width));
+      const x1 = Math.min(width, Math.ceil((reg.x + reg.width) * width));
+      const y0 = Math.max(0, Math.floor(reg.y * height));
+      const y1 = Math.min(height, Math.ceil((reg.y + reg.height) * height));
+      const fallback = Qt.color(root.controller.backgroundColor || "#000000");
+      const lum = [];
+      for (let yy = y0; yy < y1; yy++) {
+        for (let xx = x0; xx < x1; xx++) {
+          const i = (yy * width + xx) * 4;
+          if (data[i + 3] < 128) { lum.push(root.colorLum(fallback)); continue; }
+          lum.push(0.2126 * root.srgbToLinear(data[i] / 255)
+              + 0.7152 * root.srgbToLinear(data[i + 1] / 255)
+              + 0.0722 * root.srgbToLinear(data[i + 2] / 255));
+        }
+      }
+      if (lum.length === 0) return;
+      lum.sort((p, q) => p - q);
+      // Biased to the brighter end of the band: that is what light text has to
+      // survive, and a smooth wallpaper makes the mean too forgiving.
+      root.applyBackdropLuminance(lum[Math.floor((lum.length - 1) * 0.75)]);
+    }
+  }
+
+  function sampleBackdrop() {
+    if (!root.backdrop || width <= 0 || height <= 0) return;
+    const w = width, h = height;
+    let columnWidth = Math.min(w - 2 * root.margin, root.textPx * 30);
+    if (!root.duet && (root.controller.lyricsAlignment === "left"
+        || root.controller.lyricsAlignment === "right")) {
+      columnWidth = Math.min(columnWidth, w * 0.5);
+    }
+    columnWidth = Math.max(1, columnWidth);
+    const columnLeft = (w - columnWidth) / 2;
+    const align = root.hAlignFor(root.anchorIndex >= 0 ? root.anchorIndex : 0);
+    const wrapW = root.duet ? columnWidth * 0.8 : columnWidth;
+    const x = align === "left" ? (root.duet ? columnLeft : root.margin)
+        : align === "right"
+            ? (root.duet ? columnLeft + columnWidth - wrapW : w - root.margin - wrapW)
+            : columnLeft;
+    const cy = h * root.vpos;
+    const y0 = Math.max(0, cy - root.textPx * 2.4);
+    const y1 = Math.min(h, cy + root.textPx * 3.6);
+    const nx = Math.max(0, Math.min(1, x / w));
+    const ny = Math.max(0, Math.min(1, y0 / h));
+    root.sampleRegion = Qt.rect(nx, ny,
+        Math.max(0.01, Math.min(1 - nx, Math.max(1, wrapW) / w)),
+        Math.max(0.01, Math.min(1 - ny, (y1 - y0) / h)));
+    root.backdrop.grabToImage(function(result) {
+      root.pendingGrab = result;
+      lumImage.source = result.url;
+    }, Qt.size(64, 36));
+  }
+
+  function applyBackdropLuminance(raw) {
+    root.backdropLum = root.backdropLum < 0 ? raw : root.backdropLum * 0.55 + raw * 0.45;
+    if (!root.darkText && root.backdropLum > 0.32) root.darkText = true;
+    else if (root.darkText && root.backdropLum < 0.20) root.darkText = false;
+    root.applyTint();
+  }
+
+  function srgbToLinear(v) {
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  }
+
+  function linearToSrgb(v) {
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  }
+
+  function colorLum(c) {
+    return 0.2126 * root.srgbToLinear(c.r)
+        + 0.7152 * root.srgbToLinear(c.g)
+        + 0.0722 * root.srgbToLinear(c.b);
+  }
+
+  // Keep the palette hue but move its luminance to the safe end of the range
+  // (dark text on bright backdrops, light text on dark ones).
+  function fitTint(base, dark) {
+    const lum = root.colorLum(base);
+    const target = dark ? 0.035 : 0.85;
+    if (dark ? lum <= target : lum >= target) return base;
+    const r = root.srgbToLinear(base.r), g = root.srgbToLinear(base.g), b = root.srgbToLinear(base.b);
+    if (dark) {
+      const k = target / Math.max(0.001, lum);
+      return Qt.rgba(root.linearToSrgb(r * k), root.linearToSrgb(g * k),
+          root.linearToSrgb(b * k), 1);
+    }
+    const k = (1 - target) / Math.max(0.001, 1 - lum);
+    return Qt.rgba(root.linearToSrgb(1 - (1 - r) * k), root.linearToSrgb(1 - (1 - g) * k),
+        root.linearToSrgb(1 - (1 - b) * k), 1);
+  }
+
+  function applyTint() {
+    const c = root.fitTint(root.baseTint, root.darkText);
+    const key = Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255);
+    if (key === root.tintKey) return;
+    root.tintKey = key;
+    root.tint = c;
+  }
+
   // ---- album palette (Diffuse 1.4.0 "match palette") ----
   // Remote art cannot be sampled via Canvas.loadImage() (it yields an empty
   // image), so load it through an Image element and sample only once Ready.
@@ -426,7 +584,7 @@ Item {
 
     function sample() {
       if (!root.controller.lyricsMatchPalette || artUrl === "") {
-        root.tint = "#ffffff";
+        root.baseTint = "#ffffff";
         return;
       }
       requestPaint();
@@ -465,11 +623,11 @@ Item {
         sumSat += s * w;
         weightSum += w;
       }
-      if (weightSum < 0.5) { root.tint = "#ffffff"; return; }
+      if (weightSum < 0.5) { root.baseTint = "#ffffff"; return; }
       let hue = (Math.atan2(sumY, sumX) * 180 / Math.PI + 360) % 360;
       let sat = sumSat / weightSum;
       sat = Math.max(0.12, Math.min(0.42, sat * 0.5));
-      root.tint = hsv(hue, sat, 1);
+      root.baseTint = hsv(hue, sat, 1);
     }
 
     function hsv(h, s, v) {
@@ -489,10 +647,11 @@ Item {
 
   function updateTint() {
     if (!root.controller.lyricsMatchPalette) {
-      if (root.tint !== "#ffffff") root.tint = "#ffffff";
+      if (root.baseTint !== "#ffffff") root.baseTint = "#ffffff";
       palette.artUrl = "";
-      return;
+    } else if (palette.artUrl !== root.controller.artUrl) {
+      palette.artUrl = root.controller.artUrl;
     }
-    if (palette.artUrl !== root.controller.artUrl) palette.artUrl = root.controller.artUrl;
+    root.applyTint();
   }
 }

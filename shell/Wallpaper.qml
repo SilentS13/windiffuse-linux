@@ -17,21 +17,28 @@ PanelWindow {
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
   mask: Region {}
 
-  Image {
+  // Everything under the lyrics, sampled by the overlay for contrast.
+  Item {
+    id: backdropItem
     anchors.fill: parent
-    source: root.controller.background
-    sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
-    fillMode: Image.PreserveAspectCrop
-    asynchronous: true
-  }
 
-  Layer {
-    anchors.fill: parent
-    controller: root.controller
+    Image {
+      anchors.fill: parent
+      source: root.controller.background
+      sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+      fillMode: Image.PreserveAspectCrop
+      asynchronous: true
+    }
+
+    Layer {
+      anchors.fill: parent
+      controller: root.controller
+    }
   }
 
   LyricsOverlay {
     anchors.fill: parent
     controller: root.controller
+    backdrop: backdropItem
   }
 }

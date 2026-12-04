@@ -33,7 +33,7 @@ QQ_REFERER = "https://y.qq.com/portal/player.html"
 MAX_DURATION_DIFF_MS = 20000
 MAX_CANDIDATES = 3
 MAX_CACHE_ENTRIES = 64
-CACHE_SCHEMA = 3  # bump when cached classification changes
+CACHE_SCHEMA = 5  # bump when cached classification changes
 TIMEOUT = 7
 PLUS_TIMEOUT = 12
 # Release qualifiers that make a lyric sheet belong to a different recording.
@@ -52,7 +52,7 @@ PLUS_SERVERS = [
     "https://lyricsplus.prjktla.my.id",
     "https://lyricsplus.prjktla.workers.dev",
 ]
-PROVIDERS = ["lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"]
+PROVIDERS = ["cider", "lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"]
 
 TIME_TAG = re.compile(r"\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]")
 WORD_TAG = re.compile(r"<(\d+):(\d{2})(?:[.:](\d{1,3}))?>")
@@ -1189,6 +1189,379 @@ def fetch_applemusic(title, artist, album, duration_ms):
     return None
 
 
+# ---------------------------------------------------------------- Cider
+# Cider (Apple Music) serves the lyrics of whatever it is playing through its
+# local REST API on 127.0.0.1:10767. Every call needs an apptoken obtained once
+# through Cider's consent dialog; it is kept in ~/.config/diffuse/cider-token.
+# Docs: https://taproom.cider.sh/docs/api
+CIDER_BASE = "http://127.0.0.1:10767"
+CIDER_APP_NAME = "Diffuse"
+CIDER_SCOPES = ("lyrics", "playback")
+CIDER_AUTH_TIMEOUT = 130  # Cider waits up to 2 min for the user
+CIDER_NOW_PLAYING_TIMEOUT = 3
+CIDER_LYRICS_TIMEOUT = 20  # Cider walks its providers on a cold fetch
+
+
+def cider_token_path():
+    base = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "diffuse", "cider-token")
+
+
+def cider_token():
+    try:
+        with open(cider_token_path(), "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def cider_store_token(token):
+    path = cider_token_path()
+    try:
+        if not token:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(token)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def cider_request(method, path, body=None, token=None, timeout=8):
+    headers = {}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["apptoken"] = token
+    data = body.encode("utf-8") if body is not None else None
+    req = urllib.request.Request(CIDER_BASE + path, data=data,
+                                 headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.read().decode("utf-8", "replace")
+        except Exception:
+            return e.code, ""
+    except Exception:
+        return 0, ""
+
+
+def cider_error_code(body):
+    try:
+        obj = json.loads(body) if body else None
+    except ValueError:
+        return ""
+    error = obj.get("error") if isinstance(obj, dict) else None
+    if isinstance(error, str):
+        return error
+    if isinstance(error, dict):
+        return str(error.get("code") or "")
+    return ""
+
+
+def cider_ensure_token(allow_prompt):
+    """Existing token, or Cider's consent dialog once when this provider is the
+    preferred one. The token is never printed or logged. A denial is remembered
+    until the next boot so it is not re-asked for every track."""
+    token = cider_token()
+    if token or not allow_prompt or cider_prompt_suppressed():
+        return token
+    body = json.dumps({"app_name": CIDER_APP_NAME, "scopes": list(CIDER_SCOPES)})
+    status, payload = cider_request("POST", "/api/v2/auth/request", body,
+                                    timeout=CIDER_AUTH_TIMEOUT)
+    if status < 200 or status >= 300:
+        # Cider not running (0) or a dialog already open (busy): retry next time.
+        if status != 0 and cider_error_code(payload) != "AUTH_REQUEST_BUSY":
+            cider_mark_denied()
+        return ""
+    try:
+        obj = json.loads(payload)
+    except ValueError:
+        obj = None
+    data = obj.get("data") if isinstance(obj, dict) else None
+    token = str((data or {}).get("token") or "").strip()
+    if not token:
+        cider_mark_denied()
+        return ""
+    cider_store_token(token)
+    cider_clear_denied()
+    return token
+
+
+def cider_boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id", "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def cider_denied_path():
+    return os.path.join(os.path.dirname(cider_token_path()), "cider-auth-denied")
+
+
+def cider_prompt_suppressed():
+    boot = cider_boot_id()
+    try:
+        with open(cider_denied_path(), "r", encoding="utf-8") as f:
+            return bool(boot) and f.read().strip() == boot
+    except OSError:
+        return False
+
+
+def cider_mark_denied():
+    try:
+        os.makedirs(os.path.dirname(cider_token_path()), exist_ok=True)
+        with open(cider_denied_path(), "w", encoding="utf-8") as f:
+            f.write(cider_boot_id())
+    except OSError:
+        pass
+
+
+def cider_clear_denied():
+    try:
+        os.remove(cider_denied_path())
+    except OSError:
+        pass
+
+
+def cider_get(path, token, timeout):
+    status, body = cider_request("GET", path, token=token, timeout=timeout)
+    if status == 403 and cider_error_code(body) == "UNAUTHORIZED_APP_TOKEN":
+        # Revoked or Cider was reset: forget it so the next lookup asks again.
+        cider_store_token("")
+        return 0, ""
+    return status, body
+
+
+def is_cider_source(source):
+    return "cider" in (source or "").lower()
+
+
+def cider_same_title(expected, actual):
+    a = normalize_key(clean_track_text(expected))
+    b = normalize_key(clean_track_text(actual))
+    return bool(a and b and (a == b or a in b or b in a))
+
+
+def fetch_cider(title, source, allow_prompt):
+    if not is_cider_source(source):
+        return None
+    token = cider_ensure_token(allow_prompt)
+    if not token:
+        return None
+    status, body = cider_get("/api/v2/playback/now-playing", token,
+                             CIDER_NOW_PLAYING_TIMEOUT)
+    if status < 200 or status >= 300:
+        return None
+    try:
+        np = json.loads(body)
+    except ValueError:
+        return None
+    data = np.get("data") if isinstance(np, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if title and not cider_same_title(title, str(data.get("name") or "")):
+        # The track changed between the player update and this call; retry next time.
+        return None
+    play = data.get("playParams")
+    play = play if isinstance(play, dict) else {}
+    song_id = str(play.get("catalogId") or play.get("id") or "").strip()
+    if not song_id:
+        return None
+    status, body = cider_get("/api/v2/lyrics/" + urllib.parse.quote(song_id, safe="")
+                             + "?words=true", token, CIDER_LYRICS_TIMEOUT)
+    if status < 200 or status >= 300:
+        return None
+    try:
+        obj = json.loads(body)
+    except ValueError:
+        return None
+    data = obj.get("data") if isinstance(obj, dict) else None
+    if not isinstance(data, dict):
+        return None
+    return parse_cider(data, title)
+
+
+def cider_seconds(obj, name):
+    value = obj.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return int(round(value * 1000))
+
+
+def map_cider_words(item, text):
+    """Locates each word token in the line text, in order. Any token that cannot
+    be found drops word timing for the line."""
+    words = []
+    raw = item.get("words")
+    if not isinstance(raw, list):
+        return words
+    cursor = 0
+    for w in raw:
+        if not isinstance(w, dict):
+            continue
+        token = str(w.get("text") or "").strip()
+        if not token:
+            continue
+        at = text.find(token, cursor)
+        if at < 0:
+            return []
+        start = cider_seconds(w, "start")
+        end = max(cider_seconds(w, "end"), start + 80)
+        words.append(Word(start, end, at, at + len(token)))
+        cursor = at + len(token)
+    return words
+
+
+def strip_background_parens(text, words):
+    """'(yes)' -> 'Yes', with word offsets moved onto the stripped text."""
+    t = text
+    lead = 0
+    if len(text) >= 2 and text[0] == "(" and text[-1] == ")":
+        inner = text[1:-1]
+        lead = 1 + (len(inner) - len(inner.lstrip()))
+        t = inner.strip()
+    if not t:
+        return ""
+    if t[0].islower():
+        t = t[0].upper() + t[1:]
+    kept = []
+    for w in words:
+        so = clamp(w.so - lead, 0, len(t))
+        eo = clamp(w.eo - lead, 0, len(t))
+        if eo > so:
+            kept.append(Word(w.start, w.end, so, eo))
+    words[:] = kept
+    return t
+
+
+def find_background_host(lines, start, end):
+    """The latest main line whose time span overlaps the background vocal."""
+    for line in reversed(lines[-3:]):
+        if start < line.end + 500 and end > line.t:
+            return line
+    return None
+
+
+def append_background(host, text, words, start, end):
+    if not host.bg:
+        host.bg = text
+        host.bg_words = list(words)
+        host.bg_start = start
+        host.bg_end = end
+    else:
+        shift = len(host.bg) + 1
+        host.bg += " " + text
+        host.bg_words.extend(
+            Word(w.start, w.end, w.so + shift, w.eo + shift) for w in words)
+        host.bg_start = min(host.bg_start, start)
+        host.bg_end = max(host.bg_end, end)
+    host.end = max(host.end, end)
+
+
+def assign_duet_sides(lines):
+    """Put secondary-voice runs on the opposite side only for real exchanges.
+
+    Cider tags a featured artist's spoken bookends ("Young Money", "Nicki
+    Minaj", "Justin") as isDuet, and single ad-libs between lead lines too.
+    Stranding those alone on the far side reads as misalignment, so a run of
+    duet lines takes the opposite side only when lead lines bound it on both
+    sides and it is at least two lines long; otherwise it stays primary.
+    """
+    n = len(lines)
+    i = 0
+    while i < n:
+        if lines[i].agent != "duet":
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and lines[j + 1].agent == "duet":
+            j += 1
+        bounded = i > 0 and j + 1 < n
+        if bounded and j > i:
+            for k in range(i, j + 1):
+                lines[k].side = 1
+        i = j + 1
+
+
+def parse_cider(data, title):
+    """Cider's payload: lines[] = { start, end, text, empty, isDuet,
+    isBackground, words[] } with seconds. Background lines become the
+    background row of the line they overlap; duet lines go to the second side."""
+    raw_lines = data.get("lines")
+    if not isinstance(raw_lines, list):
+        return None
+    source = data.get("source")
+    timing = source.get("timingType") if isinstance(source, dict) else ""
+    plain = str(timing or "").lower() == "none"
+
+    lines = []
+    any_timed = any_duet = any_main = False
+    for item in raw_lines:
+        if not isinstance(item, dict) or item.get("empty"):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        start = cider_seconds(item, "start")
+        end = max(start, cider_seconds(item, "end"))
+        if start > 0:
+            any_timed = True
+        words = [] if plain else map_cider_words(item, text)
+        is_duet = bool(item.get("isDuet"))
+
+        if item.get("isBackground"):
+            bg_text = strip_background_parens(text, words)
+            if not bg_text:
+                continue
+            host = find_background_host(lines, start, end)
+            if host is not None:
+                append_background(host, bg_text, words, start, end)
+                continue
+            text = bg_text  # no main line to ride on: show it on its own
+        elif is_duet:
+            any_duet = True
+        else:
+            any_main = True
+
+        lines.append(Line(t=start, end=end,
+                          agent="duet" if is_duet else "main",
+                          text=text, words=words))
+
+    # Only a song with both voices is a duet; otherwise leave lines without a singer.
+    if not (any_duet and any_main):
+        for line in lines:
+            line.agent = None
+
+    lines = clean_lyrics(lines, title)
+    if not lines:
+        return None
+    synced = (not plain) and any_timed
+    if not synced:
+        for line in lines:
+            line.words = []
+            line.bg_words = []
+    else:
+        lines.sort(key=lambda line: line.t)
+
+    duet = synced and any_duet and any_main
+    if duet:
+        assign_duet_sides(lines)
+        # If nothing ended up on the opposite side (e.g. the only flagged lines
+        # were a leading intro run), render it as a normal single column.
+        duet = any(line.side == 1 for line in lines)
+    return {"lines": lines, "synced": synced,
+            "wordTiming": synced and has_word_timing(lines), "duet": duet}
+
+
 # ---------------------------------------------------------------- cache
 
 def cache_path():
@@ -1224,6 +1597,7 @@ def main():
     parser.add_argument("--album", default="")
     parser.add_argument("--duration", type=int, default=0)
     parser.add_argument("--provider", default="lyricsplus")
+    parser.add_argument("--source", default="")
     parser.add_argument("--track-key", default="")
     args = parser.parse_args()
 
@@ -1235,6 +1609,7 @@ def main():
     artist = clean_track_text(strip_source_suffix(args.artist))
     album = clean_track_text(args.album)
     provider = args.provider if args.provider in PROVIDERS else "lyricsplus"
+    from_cider = is_cider_source(args.source)
     # Echoed back so the caller can drop stale results after a track change.
     # The caller passes its own raw key (before feat./parenthetical cleanup).
     track_key = args.track_key or "|".join((
@@ -1248,9 +1623,9 @@ def main():
         print(json.dumps(empty))
         return
 
-    key = "v%d|%s|%s|%s|%s" % (CACHE_SCHEMA, provider,
-                                normalize_key(artist), normalize_key(query_title),
-                                normalize_key(album))
+    key = "v%d|%s|%s|%s|%s|%s" % (CACHE_SCHEMA, provider,
+                                   normalize_key(artist), normalize_key(query_title),
+                                   normalize_key(album), "cider" if from_cider else "")
     cache = load_cache()
     if key in cache:
         cached = dict(cache[key])
@@ -1259,11 +1634,16 @@ def main():
         return
 
     order = [provider] + [p for p in PROVIDERS if p != provider]
+    # Cider only answers for tracks Cider is playing; drop it from other players.
+    if not from_cider:
+        order = [p for p in order if p != "cider"]
     fallback_plain = None
     chosen = None
     for name in order:
         try:
-            if name == "lyricsplus":
+            if name == "cider":
+                result = fetch_cider(args.title, args.source, provider == "cider")
+            elif name == "lyricsplus":
                 result = fetch_lyricsplus(query_title, artist, album, args.duration)
             elif name == "lrclib":
                 result = fetch_lrclib(query_title, artist, album, args.duration)
@@ -1277,12 +1657,15 @@ def main():
             result = None
         if not result or not result["lines"]:
             continue
-        # Reject sheets that belong to another release (acoustic/live cut) or
-        # to a longer edit: their timings cannot line up with this playback.
-        if result_version_conflict(result, args.title, args.album):
-            continue
-        if result_runs_past_track(result, args.duration):
-            continue
+        # Cider returns the sheet for the exact song it is playing, so release
+        # and duration checks do not apply to it.
+        if name != "cider":
+            # Reject sheets that belong to another release (acoustic/live cut) or
+            # to a longer edit: their timings cannot line up with this playback.
+            if result_version_conflict(result, args.title, args.album):
+                continue
+            if result_runs_past_track(result, args.duration):
+                continue
         result["provider"] = name
         if result["synced"]:
             chosen = result
@@ -1296,7 +1679,7 @@ def main():
         return
 
     lines = result["lines"]
-    duet = assign_sides(lines)
+    duet = bool(result.get("duet")) or assign_sides(lines)
     output = {
         "provider": result["provider"],
         "synced": result["synced"],

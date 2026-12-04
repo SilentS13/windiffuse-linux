@@ -60,6 +60,8 @@ Singleton {
   readonly property string title: clean(activePlayer?.trackTitle)
   readonly property string artist: clean(activePlayer?.trackArtist)
   readonly property string album: clean(activePlayer?.trackAlbum)
+  readonly property string lyricsSource: clean(activePlayer?.desktopEntry)
+      || clean(activePlayer?.identity)
   readonly property bool playing: activePlayer?.isPlaying ?? false
   readonly property real durationMs: (activePlayer?.length ?? 0) * 1000
   readonly property real playbackPositionMs: (activePlayer?.position ?? 0) * 1000
@@ -209,7 +211,7 @@ Singleton {
   property bool lyricsWordTiming: false
   property bool lyricsDuet: false
   property string lyricsProviderUsed: ""
-  readonly property string lyricsTrackKey: title + "|" + artist + "|" + album
+  readonly property string lyricsTrackKey: title + "|" + artist + "|" + album + "|" + lyricsSource
 
   function clearLyrics() {
     lyricsLines = [];
@@ -231,6 +233,7 @@ Singleton {
       "--album", root.album,
       "--duration", String(Math.round(root.durationMs)),
       "--provider", root.lyricsProvider,
+      "--source", root.lyricsSource,
       "--track-key", root.lyricsTrackKey
     ]);
   }
@@ -335,7 +338,7 @@ Singleton {
     if (typeof data.performanceMode === "boolean") performanceMode = data.performanceMode;
     if (typeof data.background === "string") background = data.background;
     if (typeof data.backgroundColor === "string") backgroundColor = data.backgroundColor;
-    if (["lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;
+    if (["cider", "lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;
     if (typeof data.appleMusicToken === "string") appleMusicToken = data.appleMusicToken.trim();
     if (typeof data.lyricsEnabled === "boolean") lyricsEnabled = data.lyricsEnabled;
     if (typeof data.lyricsSize === "number") lyricsSize = Math.max(14, Math.min(40, data.lyricsSize));
@@ -453,6 +456,8 @@ Singleton {
         lyricsProvider: root.lyricsProvider,
         lyricsProviderUsed: root.lyricsProviderUsed,
         lyricsSynced: root.lyricsSynced,
+        lyricsWordTiming: root.lyricsWordTiming,
+        lyricsDuet: root.lyricsDuet,
         lyricsLines: root.lyricsLines.length
       });
     }
