@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import "lyrics" as LyricsImpl
 
@@ -17,13 +18,16 @@ Item {
   // there would strand the second voice on the opposite edge.
   readonly property bool duet: controller.lyricsDuet
       && controller.lyricsAlignment === "center"
-  readonly property bool sweeping: controller.lyricsWordTiming && controller.lyricsWordSweep
+  readonly property bool sweeping: !!controller.lyricsWordTiming && !!controller.lyricsWordSweep
 
   readonly property real textPx: Math.max(10, controller.lyricsSize * 2
       * Math.min(width, height) / 1080)
   readonly property real margin: Math.max(textPx, width * 0.05)
   readonly property real gap: textPx * 0.45
   readonly property real vpos: Math.max(0.05, Math.min(0.95, controller.lyricsPosition))
+  // Upstream slots are line textures with transparent padding for the baked
+  // shadow and glow; keeping it in the slot heights preserves its line spacing.
+  readonly property real slotPad: Math.ceil(textPx * 0.38)
 
   property real visibility: 0
   property color tint: "#ffffff"
@@ -39,6 +43,9 @@ Item {
   property var pendingGrab: null
   property int paletteSerial: 0
   property real dotsY: 0
+  property real dotsLead: 0
+  property real dotsVelocity: 0
+  property real dotsLeadVelocity: 0
   property real dotsLevel: 0
   property real dotsFrom: 0
   property real dotsTo: 0
@@ -50,6 +57,7 @@ Item {
   property int activeIndex: -1
   property int anchorIndex: -1
   property var activeSet: ({})
+  property string layoutKey: ""
 
   // ---- visibility ----
   readonly property bool wanted: controller.active && controller.lyricsEnabled
@@ -102,6 +110,15 @@ Item {
     return (root.lines[index].side === 1) ? secondary : primary;
   }
 
+  // "Use system font" follows the desktop sans; turning it off uses the
+  // configured family, or Diffuse's own default, so the toggle is visible even
+  // when the system sans is aliased.
+  function lyricFamily() {
+    if (!root.controller || root.controller.lyricsUseSystemFont !== false)
+      return "sans-serif";
+    return root.controller.lyricsFont || "Open Sans";
+  }
+
   function sweepCharsFor(words, position) {
     if (!root.sweeping || !words || words.length === 0) return -1;
     let swept = words[0].so || 0;
@@ -111,30 +128,87 @@ Item {
         swept = w.eo;
       } else if (position >= w.s) {
         const span = Math.max(1, w.e - w.s);
-        // Front-load the fill: long words would otherwise creep in linearly and
-        // read as a delayed highlight at the start of a line.
         const p = Math.max(0, Math.min(1, (position - w.s) / span));
-        return w.so + (w.eo - w.so) * Math.pow(p, 0.72);
+        // Linear within a word, like upstream's row segment interpolation.
+        return w.so + (w.eo - w.so) * p;
       } else {
         break;
       }
     }
+    // Past the last timed word the whole line counts as sung (upstream
+    // SweepAll), so trailing untimed characters never stay dim.
+    if (position >= words[words.length - 1].e) return 1e9;
     return swept;
   }
 
-  function animFor(index) {
-    let a = root.anims[index];
-    if (!a) {
-      const d = root.delegateAt(index);
-      const startY = d ? d.y : height * vpos;
-      a = { y: startY, scale: 0.94, alpha: 0, blur: 0, glow: 0, delay: 0 };
-      root.anims[index] = a;
+  function edgeTarget(index, anchor, context, isActive) {
+    if (context < 1 || isActive) return 0;
+    if (index <= anchor - context) return -1;
+    if (index >= anchor + context) return 1;
+    return 0;
+  }
+
+  function heldGlowFor(line, position) {
+    let best = 0;
+    const lists = [line.words, line.bgWords];
+    for (let li = 0; li < lists.length; li++) {
+      const words = lists[li];
+      if (!words) continue;
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (position < w.s || position > w.e + 600) continue;
+        const dur = w.e - w.s;
+        const emphasis = Math.max(0, Math.min(1, (dur - 350) / 1150));
+        if (emphasis <= 0) continue;
+        const rise = Math.min(1, (position - w.s) / Math.min(dur, 700));
+        const fall = position > w.e ? 1 - (position - w.e) / 600 : 1;
+        best = Math.max(best, emphasis * rise * fall);
+      }
     }
-    return a;
+    return best;
   }
 
   function delegateAt(index) {
     return linesRepeater.itemAt(index);
+  }
+
+  function hHeight(index) {
+    const d = root.delegateAt(index);
+    return d && d.implicitHeight > 1 ? d.implicitHeight : root.textPx * 1.2;
+  }
+
+  function slotHeight(index) {
+    return root.hHeight(index) + root.slotPad * 2;
+  }
+
+  // Vertical distance between two anchors' slots, signed by travel direction. New lines
+  // start where the old layout would have put them, so they flow in with the block
+  // instead of popping in at their final slot.
+  function distanceBetween(from, to) {
+    if (from === to) return 0;
+    const lo = Math.min(from, to), hi = Math.max(from, to);
+    let d = root.slotHeight(lo) / 2;
+    for (let i = lo + 1; i < hi; i++) d += root.gap + root.slotHeight(i);
+    d += root.gap + root.slotHeight(hi) / 2;
+    return to > from ? d : -d;
+  }
+
+  // Critically damped spring (semi-implicit Euler, sub-stepped for stability) — the
+  // motion model from Diffuse's WallpaperLyricsOverlay.
+  function stepSpring(obj, key, vkey, target, omega, dt) {
+    if (dt <= 0) return;
+    const steps = Math.max(1, Math.ceil(dt * 240));
+    const hstep = dt / steps;
+    const k = omega * omega, c = 2 * omega;
+    for (let s = 0; s < steps; s++) {
+      const accel = -k * (obj[key] - target) - c * obj[vkey];
+      obj[vkey] += accel * hstep;
+      obj[key] += obj[vkey] * hstep;
+    }
+    if (Math.abs(obj[key] - target) < 0.001 && Math.abs(obj[vkey]) < 0.001) {
+      obj[key] = target;
+      obj[vkey] = 0;
+    }
   }
 
   function step() {
@@ -166,7 +240,10 @@ Item {
       const end = root.lineEnd(root.lines[i]);
       if (end > root.lines[i].t && position < end) set[i] = true;
     }
+    // Scroll to the earliest still-sounding line (Apple Music behaviour for duets and
+    // overlapping parts), falling back to the newest line during a gap.
     let anchor = Math.max(0, active);
+    for (const k in set) anchor = Math.min(anchor, Number(k));
 
     // waiting dots
     let dotsAfter = null, dotsFrom = 0, dotsTo = 0;
@@ -192,9 +269,6 @@ Item {
     root.activeIndex = active;
     root.activeSet = set;
 
-    const anchorChanged = anchor !== root.anchorIndex;
-    root.anchorIndex = anchor;
-
     // ---- column geometry ----
     let columnWidth = Math.min(width - 2 * margin, textPx * 30);
     if (!root.duet && (root.controller.lyricsAlignment === "left"
@@ -204,7 +278,38 @@ Item {
     columnWidth = Math.max(1, columnWidth);
     const columnLeft = (width - columnWidth) / 2;
 
-    const context = Math.max(0, Math.min(2, root.controller.lyricsContextLines));
+    // Upstream bakes each line into a texture keyed on these inputs and clears the
+    // motion state when the key changes, so a reflow or font change snaps rather
+    // than sliding from stale positions.
+    const layoutKey = Math.round(columnWidth) + "|" + textPx.toFixed(2) + "|"
+        + weightValue(root.controller.lyricsWeight) + "|" + root.lyricFamily()
+        + "|" + root.controller.lyricsAlignment + "|" + (root.duet ? 1 : 0)
+        + "|" + (root.controller.lyricsShadow ? 1 : 0);
+    if (layoutKey !== root.layoutKey) {
+      root.layoutKey = layoutKey;
+      root.anims = ({});
+      root.targets = ({});
+    }
+
+    // ---- anchor change ----
+    // A small step ripples the list in the travel direction; a seek or first show snaps
+    // (no animation) so the block does not fly across the screen.
+    let anchorChanged = false;
+    let enterShift = 0;
+    let direction = 0;
+    if (anchor !== root.anchorIndex) {
+      if (root.anchorIndex >= 0 && Math.abs(root.anchorIndex - anchor) <= 3
+          && Object.keys(root.anims).length > 0) {
+        anchorChanged = true;
+        direction = anchor > root.anchorIndex ? 1 : -1;
+        enterShift = root.distanceBetween(root.anchorIndex, anchor);
+      } else {
+        root.anims = ({});
+      }
+      root.anchorIndex = anchor;
+    }
+
+    const context = Math.max(0, Math.min(3, root.controller.lyricsContextLines));
     const first = Math.max(0, anchor - context - 1);
     const last = Math.min(n - 1, Math.max(anchor + context + 1, active + 1));
 
@@ -218,7 +323,9 @@ Item {
     let anchorTop, dotsTop = 0;
     if (dotsAfter !== null) {
       dotsTop = height * root.vpos - dotsH / 2;
-      anchorTop = dotsTop + dotsH + root.gap;
+      // The next line's texture starts just below the dots, and its glyphs sit one
+      // shadow pad further down.
+      anchorTop = dotsTop + dotsH + root.gap + root.slotPad;
     } else {
       anchorTop = height * root.vpos - h(anchor) / 2;
     }
@@ -227,55 +334,78 @@ Item {
     tops[anchor] = anchorTop;
     // While the dots hold the active slot, stack earlier lines above the dots
     // (not above the upcoming line), so they never share the dots' row.
-    let cursor = dotsAfter !== null ? dotsTop : anchorTop;
+    let cursor = dotsAfter !== null ? dotsTop + root.slotPad : anchorTop;
     for (let i = anchor - 1; i >= first; i--) {
-      cursor -= root.gap + h(i);
+      cursor -= root.gap + root.slotHeight(i);
       tops[i] = cursor;
     }
-    cursor = anchorTop + h(anchor);
+    cursor = anchorTop + root.slotHeight(anchor);
     for (let i = anchor + 1; i <= last; i++) {
       tops[i] = cursor + root.gap;
-      cursor += root.gap + h(i);
+      cursor += root.gap + root.slotHeight(i);
     }
 
     // ---- dots state ----
     const dotsShowing = dotsAfter !== null;
-    if (dotsShowing) {
-      if (root.dotsAfter !== dotsAfter) { root.dotsY = dotsTop; root.dotsAfter = dotsAfter; }
-      root.dotsFrom = dotsFrom;
-      root.dotsTo = dotsTo;
-    }
     const dotRate = 1 - Math.pow(1 - 0.12, dt * 60);
     root.dotsLevel += ((dotsShowing ? 1 : 0) - root.dotsLevel) * dotRate;
     if (root.dotsLevel < 0.01) root.dotsLevel = 0;
-    if (dotsShowing) root.dotsY += (dotsTop - root.dotsY) * Math.min(1, dt * 14);
+    if (dotsShowing) {
+      if (root.dotsAfter !== dotsAfter || root.dotsLevel <= 0.01) {
+        // New intro/break: appear in place while the lines move around them.
+        root.dotsAfter = dotsAfter;
+        root.dotsY = root.dotsLead = dotsTop;
+        root.dotsVelocity = root.dotsLeadVelocity = 0;
+      }
+      root.dotsFrom = dotsFrom;
+      root.dotsTo = dotsTo;
+      root.stepSpring(root, "dotsLead", "dotsLeadVelocity", dotsTop, 24, dt);
+      root.stepSpring(root, "dotsY", "dotsVelocity", root.dotsLead, 14, dt);
+    }
 
     // ---- per-line animation ----
+    // One fade rate for alpha, blur, glow and edge melt, exactly like upstream.
     const fadeRate = 1 - Math.pow(1 - 0.09, dt * 60);
-    // Lines taking focus should snap in and sharpen quickly; outgoing lines
-    // keep the gentle fade so transitions still feel soft.
-    const focusRate = 1 - Math.pow(1 - 0.35, dt * 60);
-    const snapRate = 1 - Math.pow(0.5, dt * 60);
-    const moveRate = 1 - Math.exp(-14 * dt);
-    const scaleRate = 1 - Math.exp(-12 * dt);
 
     for (let i = first; i <= last; i++) {
       const d = root.delegateAt(i);
       if (!d) continue;
-      const a = root.animFor(i);
       const distance = Math.abs(i - anchor);
       const isActive = !!set[i];
-
-      if (anchorChanged) a.delay = Math.max(0, i - anchor) * 0.05;
-      if (a.delay > 0) a.delay -= dt;
+      const eTarget = root.edgeTarget(i, anchor, context, isActive);
       const targetY = tops[i] !== undefined ? tops[i] : anchorTop;
-      if (a.delay <= 0) a.y += (targetY - a.y) * moveRate;
-      a.scale += ((isActive ? 1 : 0.94) - a.scale) * scaleRate;
+
+      // Delay grows with distance in the direction of travel, so the list ripples
+      // down (or up) instead of scrolling as one rigid block.
+      const stagger = direction > 0 ? Math.max(0, i - anchor) * 0.05
+          : direction < 0 ? Math.max(0, anchor - i) * 0.05
+          : 0;
+
+      let a = root.anims[i];
+      if (!a) {
+        const startY = targetY + (anchorChanged ? enterShift : 0);
+        a = { y: startY, vy: 0, leadY: startY, leadVy: 0, targetY: startY,
+              pendingY: targetY, delay: anchorChanged ? stagger : 0,
+              scale: isActive ? 1 : 0.94, vs: 0, alpha: 0, blur: 0,
+              edge: eTarget, glow: 0 };
+        root.anims[i] = a;
+      } else if (Math.abs(a.pendingY - targetY) > 0.5) {
+        a.pendingY = targetY;
+        a.delay = anchorChanged ? stagger : 0;
+      }
+
+      // Each line chases its own lead point, which chases the slot: an S-curve glide
+      // (soft start, no overshoot) rather than a rigid linear scroll.
+      if (a.delay > 0) a.delay -= dt;
+      if (a.delay <= 0) a.targetY = a.pendingY;
+      root.stepSpring(a, "leadY", "leadVy", a.targetY, 24, dt);
+      root.stepSpring(a, "y", "vy", a.leadY, 14, dt);
+      root.stepSpring(a, "scale", "vs", isActive ? 1 : 0.94, 12, dt);
 
       let targetAlpha;
       if (isActive) targetAlpha = 1;
-      else if (distance === 0) targetAlpha = 0.5;
-      else if (distance <= context) targetAlpha = Math.max(0.2, 0.46 - 0.1 * (distance - 1));
+      else if (distance === 0) targetAlpha = 0.42;
+      else if (distance <= context) targetAlpha = Math.max(0.12, 0.34 - 0.07 * (distance - 1));
       else targetAlpha = 0;
       // Apple Music–style focus: every non-active line is softly blurred, and
       // the blur grows with distance so previous/upcoming lines read as
@@ -287,11 +417,11 @@ Item {
           controller.lyricsBlur !== undefined ? controller.lyricsBlur : 1));
       const focused = isActive || i === anchor;
       const targetBlur = focused ? 0
-          : textPx * blurScale * (distance <= 0 ? 0.18
-              : 0.22 + 0.16 * Math.min(distance - 1, 2));
-      const alphaRate = isActive && targetAlpha > a.alpha ? focusRate : fadeRate;
+          : Math.min(textPx * 0.12, textPx * 0.035 * Math.max(1, distance)) * blurScale;
+      const alphaRate = fadeRate;
       a.alpha += (targetAlpha - a.alpha) * alphaRate;
-      a.blur += (targetBlur - a.blur) * (targetBlur < a.blur ? snapRate : fadeRate);
+      a.blur += (targetBlur - a.blur) * fadeRate;
+      a.edge += (eTarget - a.edge) * fadeRate;
       a.glow += ((isActive ? 1 : 0) - a.glow) * fadeRate;
 
       const line = root.lines[i];
@@ -304,22 +434,30 @@ Item {
 
       d.x = x;
       d.width = wrapW;
+      d.maxWidth = wrapW;
       d.hAlign = align;
       d.y = a.y;
       d.scale = a.scale;
       d.transformOrigin = Item.Center;
-      d.opacity = a.alpha * root.visibility;
-      d.blur = a.blur;
-      d.glow = isActive ? root.controller.lyricsGlow * a.glow * root.visibility : 0;
+      d.opacity = a.alpha;
+      d.blur = a.blur / Math.max(0.1, a.scale);
+      d.edgeBlur = a.edge * root.textPx * 0.16 * Math.min(1.5, blurScale) / Math.max(0.1, a.scale);
+      d.glow = isActive ? root.controller.lyricsGlow * a.glow : 0;
+      d.heldGlow = isActive ? root.heldGlowFor(line, position) : 0;
       d.tint = root.tint;
+      d.darkText = root.darkText;
       d.fontPx = root.textPx;
+      // An empty family disables per-script fallback in Qt, so non-Latin lyrics
+      // (Devanagari, CJK, ...) would render tofu; the resolved family keeps the
+      // script fallback working.
+      d.fontFamily = root.lyricFamily();
       d.fontWeight = weightValue(root.controller.lyricsWeight);
       d.shadowEnabled = root.controller.lyricsShadow;
       d.text = line.text || "";
       d.bgText = line.bg || "";
       d.sweepChars = isActive ? root.sweepCharsFor(line.words, position) : -1;
       d.bgSweepChars = isActive ? root.sweepCharsFor(line.bgWords, position) : -1;
-      d.visible = a.alpha > 0.005 || isActive;
+      d.visible = a.alpha > 0.01;
     }
 
     // hide lines that fell out of the window
@@ -334,7 +472,7 @@ Item {
         if (d) d.visible = false;
       } else {
         const d = root.delegateAt(i);
-        if (d) d.opacity = a.alpha * root.visibility;
+        if (d) d.opacity = a.alpha;
       }
     }
 
@@ -385,7 +523,7 @@ Item {
 
       const span = Math.max(1, to - from);
       const exitMs = 650;
-      const progress = smoothStep(Math.max(0, Math.min(1, (position - from) / Math.max(1, span - exitMs))));
+      const progress = Math.max(0, Math.min(1, (position - from) / Math.max(1, span - exitMs)));
       const breathe = 1 + 0.07 * Math.sin(position / 1000 * Math.PI * 2 / 2.4);
       const exitT = Math.max(0, Math.min(1, (position - (to - exitMs)) / exitMs));
       const exitScale = exitT < 0.35 ? 1 + 0.18 * smoothStep(exitT / 0.35)
@@ -402,9 +540,13 @@ Item {
       dot.y = cy - drawSize / 2;
       dot.width = drawSize;
       dot.height = drawSize;
-      dot.radius = drawSize / 2;
-      dot.opacity = alpha * root.visibility;
-      dot.color = root.tint;
+      dot.coreSize = drawSize;
+      dot.dotFontPx = root.textPx;
+      dot.dotColor = root.tint;
+      // The dot texture carries the same baked glow as the line textures.
+      dot.glowLevel = root.controller.lyricsGlow * fill * 0.8;
+      dot.shadowOn = root.controller.lyricsShadow && !root.darkText;
+      dot.opacity = alpha;
     }
   }
 
@@ -419,9 +561,81 @@ Item {
   Repeater {
     id: dotRepeater
     model: 3
-    delegate: Rectangle {
+    delegate: Item {
+      id: dotItem
       visible: false
-      antialiasing: true
+      property real coreSize: 0
+      property real dotFontPx: 48
+      property color dotColor: "#ffffff"
+      property real glowLevel: 0
+      property bool shadowOn: false
+
+      readonly property real pad: dotItem.dotFontPx * 0.5
+
+      Item {
+        id: dotShadowSrc
+        visible: false
+        anchors.centerIn: parent
+        width: dotItem.coreSize + dotItem.pad * 2
+        height: width
+        Rectangle {
+          anchors.centerIn: parent
+          width: dotItem.coreSize
+          height: width
+          radius: width / 2
+          color: "#000000"
+          antialiasing: true
+        }
+      }
+      MultiEffect {
+        source: dotShadowSrc
+        x: dotShadowSrc.x
+        y: dotShadowSrc.y + dotItem.dotFontPx * 0.06
+        width: dotShadowSrc.width
+        height: dotShadowSrc.height
+        visible: dotItem.shadowOn && dotItem.coreSize > 0
+        blurEnabled: true
+        blur: 0.6
+        blurMax: Math.max(4, dotItem.dotFontPx * 0.367)
+        opacity: 0.55
+      }
+
+      Item {
+        id: dotGlowSrc
+        visible: false
+        anchors.centerIn: parent
+        width: dotItem.coreSize + dotItem.pad * 2
+        height: width
+        Rectangle {
+          anchors.centerIn: parent
+          width: dotItem.coreSize
+          height: width
+          radius: width / 2
+          color: dotItem.dotColor
+          antialiasing: true
+        }
+      }
+      MultiEffect {
+        source: dotGlowSrc
+        x: dotGlowSrc.x
+        y: dotGlowSrc.y
+        width: dotGlowSrc.width
+        height: dotGlowSrc.height
+        visible: dotItem.glowLevel > 0.01 && dotItem.coreSize > 0
+        blurEnabled: true
+        blur: 0.8
+        blurMax: Math.max(6, dotItem.dotFontPx * 0.4)
+        opacity: Math.min(1, dotItem.glowLevel)
+      }
+
+      Rectangle {
+        anchors.centerIn: parent
+        width: dotItem.coreSize
+        height: width
+        radius: width / 2
+        color: dotItem.dotColor
+        antialiasing: true
+      }
     }
   }
 

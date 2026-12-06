@@ -23,7 +23,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 
 UA_DEFAULT = "DiffuseWindows/1.4"
 UA_BROWSER = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -52,7 +51,7 @@ PLUS_SERVERS = [
     "https://lyricsplus.prjktla.my.id",
     "https://lyricsplus.prjktla.workers.dev",
 ]
-PROVIDERS = ["cider", "lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"]
+PROVIDERS = ["cider", "lyricsplus", "lrclib", "netease", "qqmusic"]
 
 TIME_TAG = re.compile(r"\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]")
 WORD_TAG = re.compile(r"<(\d+):(\d{2})(?:[.:](\d{1,3}))?>")
@@ -578,11 +577,76 @@ def words_of(text):
 
 
 def assign_sides(lines):
-    # Apple Music keeps a single lyric column. Provider agent tags (v1/v2...)
-    # mark whole sung sections rather than line-by-line call-and-response, so
-    # using them for alternating left/right columns misplaces ordinary tracks
-    # with a featured verse. Deliberately never classify as a duet layout.
-    return False
+    """Assign left/right duet sides for non-Cider providers.
+
+    Uses the same bounded multi-line run rule as Cider when multiple singer
+    agents are present, or splits non-echo '(...)' responses onto side 1 when
+    only one (or no) singer is tagged (matching upstream SplitResponses).
+    """
+    if not lines:
+        return False
+
+    order = []
+    for line in lines:
+        if line.agent and line.agent not in order:
+            order.append(line.agent)
+
+    if len(order) >= 2:
+        # "v1" / "1" is the primary singer even when a featured voice opens with
+        # an intro callout.
+        if "v1" in order:
+            primary = "v1"
+        elif "1" in order:
+            primary = "1"
+        else:
+            primary = order[0]
+        saved = [line.agent for line in lines]
+        for line in lines:
+            if line.agent and line.agent != primary:
+                line.agent = "duet"
+            elif line.agent == primary:
+                line.agent = "main"
+        assign_duet_sides(lines)
+        for line, orig in zip(lines, saved):
+            line.agent = orig
+        return any(line.side == 1 for line in lines)
+
+    return split_responses(lines)
+
+
+def split_responses(lines):
+    """Split non-echo background '(...)' phrases onto opposite-side lines."""
+    result = []
+    responses = set()
+    for line in lines:
+        if not line.bg or not line.bg.strip() or not is_response(line.text, line.bg):
+            result.append(line)
+            continue
+        main = line.clone()
+        main.bg = None
+        main.bg_words = []
+        main.bg_start = 0
+        main.bg_end = 0
+
+        start = line.bg_words[0].start if line.bg_words else (
+            line.bg_start if line.bg_start > 0 else line.t)
+        end = line.bg_end if line.bg_end > start else line.end
+        resp = Line(
+            t=max(start, line.t), end=end, text=line.bg,
+            words=list(line.bg_words))
+        resp.side = 1
+        resp.response = True
+        result.append(main)
+        result.append(resp)
+        responses.add(id(resp))
+
+    if not responses:
+        return False
+
+    indexed = list(enumerate(result))
+    indexed.sort(key=lambda pair: (pair[1].t, pair[0]))
+    lines[:] = [pair[1] for pair in indexed]
+    return any(line.side == 1 for line in lines)
 
 
 # ---------------------------------------------------------------- providers
@@ -766,7 +830,6 @@ def parse_lyricsplus(root, title):
     if drop:
         lines = [line for i, line in enumerate(lines) if i not in drop]
 
-    title_key = normalize_key(title)
     lines = clean_lyrics(lines, title)
     for line in lines:
         info = agents.get(line.agent) if line.agent else None
@@ -810,7 +873,9 @@ def extract_lrclib(obj):
     return None
 
 
-def fetch_lrclib(title, artist, album, duration_ms):
+def fetch_lrclib(title, artist, album, duration_ms, raw_title="", raw_album=""):
+    cmp_title = raw_title or title
+    cmp_album = raw_album or album
     if artist:
         q = "track_name=" + urllib.parse.quote(title)
         q += "&artist_name=" + urllib.parse.quote(artist)
@@ -821,7 +886,8 @@ def fetch_lrclib(title, artist, album, duration_ms):
         obj = get_json("https://lrclib.net/api/get?" + q)
         if isinstance(obj, dict):
             direct = extract_lrclib(obj)
-            if direct:
+            if (direct and not result_version_conflict(direct, cmp_title, cmp_album)
+                    and not result_runs_past_track(direct, duration_ms)):
                 return direct
 
     search = ("track_name=" + urllib.parse.quote(title) +
@@ -843,6 +909,9 @@ def fetch_lrclib(title, artist, album, duration_ms):
             continue
         parsed = extract_lrclib(obj)
         if not parsed:
+            continue
+        if (result_version_conflict(parsed, cmp_title, cmp_album)
+                or result_runs_past_track(parsed, duration_ms)):
             continue
         try:
             dur_ms = int(float(obj.get("duration") or 0) * 1000)
@@ -996,196 +1065,6 @@ def fetch_qqmusic(title, artist, duration_ms):
         return {"lines": parsed, "synced": bool(parse_lrc(raw)),
                 "wordTiming": has_word_timing(parsed),
                 "metaTitle": full or name, "metaAlbum": cand.get("album") or ""}
-    return None
-
-
-# ---------------------------------------------------------------- Apple Music
-# Apple's lyrics API needs a MusicKit developer token (a JWT). Without one the
-# provider stays inert and the normal provider fallback is used. Supply it via
-# the settings UI / config file, the APPLE_MUSIC_TOKEN env var or a token file
-# (see apple_credentials()).
-APPLE_TOKEN_FILES = (
-    "~/.config/diffuse/apple-music-token",
-    # Pond's shell keeps the token beside its own settings too.
-    "~/.config/pond-interface/apple-music-token",
-)
-# Settings files written by the two shells that embed this fetcher.
-APPLE_SETTINGS_FILES = (
-    "diffuse/config.json",
-    "pond-interface/diffuse.json",
-)
-APPLE_API = "https://amp-api.music.apple.com/v1/catalog"
-
-
-def apple_settings_token():
-    base = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    if not base:
-        base = os.path.join(os.path.expanduser("~"), ".config")
-    for rel in APPLE_SETTINGS_FILES:
-        try:
-            with open(os.path.join(base, rel), "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            continue
-        token = str(data.get("appleMusicToken") or "").strip()
-        if token:
-            return token
-    return ""
-
-
-def apple_credentials():
-    token = os.environ.get("APPLE_MUSIC_TOKEN", "").strip()
-    if not token:
-        token = apple_settings_token()
-    if not token:
-        for path in APPLE_TOKEN_FILES:
-            try:
-                with open(os.path.expanduser(path), "r", encoding="utf-8") as f:
-                    token = f.read().strip()
-            except OSError:
-                continue
-            if token:
-                break
-    storefront = os.environ.get("APPLE_MUSIC_STOREFRONT", "us").strip() or "us"
-    return token, storefront
-
-
-def _local(tag):
-    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
-
-
-def _attr(el, name):
-    for key, value in el.attrib.items():
-        if _local(key) == name:
-            return value
-    return None
-
-
-def parse_ttml_time(value):
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        if ":" in text:
-            seconds = 0.0
-            for part in text.split(":"):
-                seconds = seconds * 60 + float(part)
-            return int(round(seconds * 1000))
-        return int(round(float(text) * 1000))
-    except ValueError:
-        return None
-
-
-def parse_ttml(raw):
-    """Apple Music TTML -> [Line]. <p> gives line timing; word-level <span>
-    timing becomes per-word sweep offsets into the line text."""
-    try:
-        root = ET.fromstring(raw)
-    except ET.ParseError:
-        return []
-    lines = []
-    for p in root.iter():
-        if _local(p.tag) != "p":
-            continue
-        begin = parse_ttml_time(_attr(p, "begin"))
-        if begin is None:
-            continue
-        end = parse_ttml_time(_attr(p, "end"))
-        buf, spans = [], []
-
-        def walk(el):
-            if el.text:
-                buf.append(el.text)
-            for child in el:
-                tag = _local(child.tag)
-                if tag == "span":
-                    start = sum(len(x) for x in buf)
-                    content = "".join(child.itertext())
-                    spans.append((start, start + len(content),
-                                  parse_ttml_time(_attr(child, "begin")),
-                                  parse_ttml_time(_attr(child, "end"))))
-                    buf.append(content)
-                elif tag == "br":
-                    buf.append(" ")
-                else:
-                    walk(child)
-                if child.tail:
-                    buf.append(child.tail)
-
-        walk(p)
-        full = "".join(buf)
-        lead = len(full) - len(full.lstrip())
-        text = full.strip()
-        if not text:
-            continue
-        words = []
-        for so, eo, wb, we in spans:
-            so2 = clamp(so - lead, 0, len(text))
-            eo2 = clamp(eo - lead, 0, len(text))
-            if eo2 <= so2 or wb is None:
-                continue
-            wend = we if (we is not None and we > wb) else wb + 80
-            words.append(Word(wb, wend, so2, eo2))
-        lines.append(Line(
-            t=begin,
-            end=(end if end and end > begin else begin + 80),
-            agent=_attr(p, "agent"),
-            text=text,
-            words=words))
-    return lines
-
-
-def fetch_applemusic(title, artist, album, duration_ms):
-    token, storefront = apple_credentials()
-    if not token:
-        return None
-    headers = {
-        "Authorization": "Bearer " + token,
-        "Origin": "https://music.apple.com",
-        "Referer": "https://music.apple.com/",
-    }
-    term = title if not artist else title + " " + artist
-    search = ("%s/%s/search?term=%s&types=songs&limit=12"
-              % (APPLE_API, storefront, urllib.parse.quote(term)))
-    obj = get_json(search, UA_BROWSER, headers=headers)
-    if not isinstance(obj, dict):
-        return None
-    data = (((obj.get("results") or {}).get("songs") or {}).get("data")) or []
-    candidates = []
-    for song in data:
-        if not isinstance(song, dict):
-            continue
-        attrs = song.get("attributes") or {}
-        sid = song.get("id")
-        if not sid:
-            continue
-        name = attrs.get("name") or ""
-        candidates.append({
-            "id": sid, "title": name, "full": name,
-            "artists": [attrs.get("artistName") or ""],
-            "album": attrs.get("albumName") or "",
-            "duration": int(attrs.get("durationInMillis") or 0),
-        })
-    for cand in rank_candidates(candidates, title, artist, duration_ms):
-        lyric_url = ("%s/%s/songs/%s/lyrics"
-                     % (APPLE_API, storefront, urllib.parse.quote(cand["id"])))
-        payload = get_json(lyric_url, UA_BROWSER, headers=headers)
-        if not isinstance(payload, dict):
-            continue
-        entries = payload.get("data") or []
-        if not entries:
-            continue
-        ttml = ((entries[0] or {}).get("attributes") or {}).get("ttml") or ""
-        if not ttml.strip():
-            continue
-        parsed = clean_lyrics(parse_ttml(ttml), title)
-        if not parsed:
-            continue
-        return {"lines": parsed, "synced": True,
-                "wordTiming": has_word_timing(parsed),
-                "metaTitle": cand["title"], "metaAlbum": cand.get("album") or ""}
     return None
 
 
@@ -1625,19 +1504,20 @@ def main():
 
     key = "v%d|%s|%s|%s|%s|%s" % (CACHE_SCHEMA, provider,
                                    normalize_key(artist), normalize_key(query_title),
-                                   normalize_key(album), "cider" if from_cider else "")
+                                   normalize_key(album),
+                                   "cider" if from_cider else "")
     cache = load_cache()
     if key in cache:
         cached = dict(cache[key])
-        cached["trackKey"] = track_key
-        print(json.dumps(cached, ensure_ascii=False))
-        return
+        if cached.get("synced"):
+            cached["trackKey"] = track_key
+            print(json.dumps(cached, ensure_ascii=False))
+            return
 
     order = [provider] + [p for p in PROVIDERS if p != provider]
     # Cider only answers for tracks Cider is playing; drop it from other players.
     if not from_cider:
         order = [p for p in order if p != "cider"]
-    fallback_plain = None
     chosen = None
     for name in order:
         try:
@@ -1646,13 +1526,12 @@ def main():
             elif name == "lyricsplus":
                 result = fetch_lyricsplus(query_title, artist, album, args.duration)
             elif name == "lrclib":
-                result = fetch_lrclib(query_title, artist, album, args.duration)
+                result = fetch_lrclib(query_title, artist, album, args.duration,
+                                      args.title, args.album)
             elif name == "netease":
                 result = fetch_netease(query_title, artist, args.duration)
-            elif name == "qqmusic":
-                result = fetch_qqmusic(query_title, artist, args.duration)
             else:
-                result = fetch_applemusic(query_title, artist, album, args.duration)
+                result = fetch_qqmusic(query_title, artist, args.duration)
         except Exception:
             result = None
         if not result or not result["lines"]:
@@ -1670,16 +1549,19 @@ def main():
         if result["synced"]:
             chosen = result
             break
-        if fallback_plain is None:
-            fallback_plain = result
 
-    result = chosen or fallback_plain
+    # Upstream Diffuse only shows synced lyrics; plain-text results have no
+    # timing to follow playback and are discarded.
+    result = chosen
     if not result:
         print(json.dumps(empty))
         return
 
     lines = result["lines"]
-    duet = bool(result.get("duet")) or assign_sides(lines)
+    if result.get("duet"):
+        duet = True
+    else:
+        duet = assign_sides(lines)
     output = {
         "provider": result["provider"],
         "synced": result["synced"],
@@ -1688,10 +1570,12 @@ def main():
         "lines": [line.to_json() for line in lines],
     }
 
-    cache[key] = output
-    while len(cache) > MAX_CACHE_ENTRIES:
-        cache.pop(next(iter(cache)))
-    save_cache(cache)
+    # Don't poison the 'cider' cache key with a fallback if Cider wasn't ready.
+    if not (provider == "cider" and result["provider"] != "cider"):
+        cache[key] = output
+        while len(cache) > MAX_CACHE_ENTRIES:
+            cache.pop(next(iter(cache)))
+        save_cache(cache)
     payload = dict(output)
     payload["trackKey"] = track_key
     print(json.dumps(payload, ensure_ascii=False))

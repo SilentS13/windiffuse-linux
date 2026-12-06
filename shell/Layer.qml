@@ -15,23 +15,22 @@ Item {
 
   property real fadeValue: 1
   property bool awaitingArt: false
-  property real lastFrame: 0
+  property real frameAccum: 0
   property int ditherFrame: 0
 
   opacity: showing ? controller.wallpaperOpacity : 0
   visible: opacity > 0.001
   Behavior on opacity { NumberAnimation { duration: 900; easing.type: Easing.InOutQuad } }
 
-  Timer {
-    interval: 1000 / root.controller.fps
+  FrameAnimation {
     running: root.visible
-    repeat: true
-    triggeredOnStart: true
     onTriggered: {
-      const now = Date.now();
-      root.controller.tick(root.lastFrame === 0 ? interval / 1000
-          : Math.min(0.2, (now - root.lastFrame) / 1000));
-      root.lastFrame = now;
+      root.frameAccum += frameTime;
+      const minStep = 1 / Math.max(10, root.controller.fps);
+      if (root.frameAccum + 0.001 < minStep) return;
+      const dt = Math.min(0.2, root.frameAccum);
+      root.frameAccum = 0;
+      root.controller.tick(dt);
       root.ditherFrame = (root.ditherFrame + 1) % 4096;
     }
   }

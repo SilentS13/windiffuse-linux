@@ -30,11 +30,6 @@ Enable them (`diffuse lyrics on`) and check `diffuse status` for
 `lyricsSynced` and `lyricsLines`. The providers need network access, and some
 tracks only have plain (unsynced) lyrics, which are not shown.
 
-**Apple Music returns nothing.**
-Check the token precedence in
-[configuration](configuration.md#apple-music-token). A missing or expired
-MusicKit token makes that provider silently fall back to the others.
-
 **Cider lyrics do not appear.**
 Set the source to `cider`, make sure Cider itself is playing the track, and
 approve Diffuse in Cider's consent dialog. A denial is remembered until the next

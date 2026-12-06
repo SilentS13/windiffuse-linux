@@ -29,15 +29,15 @@ run Diffuse here.
 | `saturation` | number | `1` | 0 = grayscale, 2 = oversaturated |
 | `opacity` | number | `1` | Wallpaper opacity over the static backdrop (0.1–1) |
 | `fps` | int | `30` | Animation frame limit (10–240) |
-| `beatReactivity` | bool | `true` | React to audio onsets on the monitor source |
+| `beatReactivity` | bool | `true` | React to audio onsets / song BPM |
 | `beatStrength` | number | `0.5` | Beat effect intensity (0–2) |
+| `bpmSource` | string | `"auto"` | `auto`, `audio` (PipeWire monitor) or `online` (Cider/Deezer/ReccoBeats) |
 | `pauseOnFullscreen` | bool | `true` | Hide while a fullscreen window is focused (niri, Hyprland) |
 | `renderScale` | number | `0.5` | Internal fluid resolution relative to the screen (0.25–1) |
 | `performanceMode` | bool | `true` | Sample a precomputed noise texture instead of hashing per pixel |
 | `background` | string | `""` | Optional static image (path or `file://` URL) behind the fluid |
 | `backgroundColor` | string | `"#0b101c"` | Solid backdrop color |
-| `lyricsProvider` | string | `"lyricsplus"` | Preferred provider: `cider`, `lyricsplus`, `lrclib`, `netease`, `qqmusic`, `applemusic` |
-| `appleMusicToken` | string | `""` | MusicKit developer token used by the Apple Music provider |
+| `lyricsProvider` | string | `"lyricsplus"` | Preferred provider: `cider`, `lyricsplus`, `lrclib`, `netease`, `qqmusic` |
 | `lyricsEnabled` | bool | `false` | Show synced lyrics over the wallpaper |
 | `lyricsSize` | number | `24` | Text size, 1080p-relative (14–40) |
 | `lyricsPosition` | number | `0.5` | Vertical center of the active line, 0 top – 1 bottom |
@@ -48,6 +48,8 @@ run Diffuse here.
 | `lyricsWordSweep` | bool | `true` | Light words up one by one as they are sung |
 | `lyricsShadow` | bool | `true` | Drop shadow behind the text |
 | `lyricsWeight` | string | `"bold"` | `light`, `regular`, `semibold`, `bold` or `black` |
+| `lyricsFont` | string | `""` | Custom lyrics family used when `lyricsUseSystemFont` is off (empty = Open Sans) |
+| `lyricsUseSystemFont` | bool | `true` | Draw lyrics with the system sans; off uses `lyricsFont` or Open Sans |
 | `lyricsGlow` | number | `0.6` | Glow around sung words (0–1) |
 | `lyricsBlur` | number | `1` | Blur on inactive lines (0–2) |
 | `lyricsOffsetMs` | int | `0` | Timing shift in ms; positive shows lyrics earlier (−3000…3000) |
@@ -74,20 +76,6 @@ diffuse lyrics on         # on/off the wallpaper lyrics overlay
 Equivalent raw calls: `qs ipc call diffuse status` (add
 `qs ipc -p ~/.local/share/diffuse/shell` if more than one Quickshell instance
 is running, or `-p /usr/share/diffuse/shell` for a package install).
-
-## Apple Music token
-
-The Apple Music provider needs a MusicKit developer token. It is read, in
-order of precedence, from:
-
-1. the `APPLE_MUSIC_TOKEN` environment variable,
-2. `appleMusicToken` in `diffuse/config.json` (or Pond's
-   `pond-interface/diffuse.json`),
-3. `~/.config/diffuse/apple-music-token`
-   (or `~/.config/pond-interface/apple-music-token`).
-
-Without a token that provider is skipped and the other providers are used. The
-token is never included in the `diffuse status` output.
 
 ## Cider token
 

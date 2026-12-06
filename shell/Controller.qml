@@ -24,6 +24,7 @@ Singleton {
   property int fps: 30
   property bool beatReactivity: true
   property real beatStrength: 0.5
+  property string bpmSource: "auto"
   property bool pauseOnFullscreen: true
   property real renderScale: 0.5
   property bool performanceMode: true
@@ -39,12 +40,13 @@ Singleton {
   property bool lyricsWordSweep: true
   property bool lyricsShadow: true
   property string lyricsWeight: "bold"
+  property string lyricsFont: ""
+  property bool lyricsUseSystemFont: true
   property real lyricsGlow: 0.6
   property real lyricsBlur: 1.0
   property int lyricsOffsetMs: 0
   property bool lyricsHideWhenPaused: false
   property string lyricsProvider: "lyricsplus"
-  property string appleMusicToken: ""
 
   // Static backdrop shown whenever the fluid layer is not visible.
   property string background: ""
@@ -67,17 +69,22 @@ Singleton {
   readonly property real playbackPositionMs: (activePlayer?.position ?? 0) * 1000
   property double playbackStamp: Date.now()
 
-  // Re-anchor the extrapolation clock whenever MPRIS reports a new position.
+  // Re-anchor the extrapolation clock whenever MPRIS reports a new position,
+  // playback state flips, or the active track/player changes.
   Connections {
     target: root.activePlayer
     function onPositionChanged() { root.playbackStamp = Date.now(); }
+    function onIsPlayingChanged() { root.playbackStamp = Date.now(); }
+    function onTrackTitleChanged() { root.playbackStamp = Date.now(); }
   }
+  onActivePlayerChanged: root.playbackStamp = Date.now()
 
   // Extrapolated playback clock the overlay renders against (ms).
   function lyricsClock() {
     const base = root.playbackPositionMs;
     if (!root.playing) return base;
-    return base + Math.max(0, Date.now() - root.playbackStamp);
+    const pos = base + Math.max(0, Date.now() - root.playbackStamp);
+    return root.durationMs > 0 ? Math.min(pos, root.durationMs) : pos;
   }
 
   // A/B slots for the album-art crossfade.
@@ -101,7 +108,45 @@ Singleton {
   property real currentBeatGlow: 0
   property real bpm: 0
   property real bpmConfidence: 0
+  property real audioBpm: 0
+  property real audioBpmConf: 0
+  property real onlineBpm: 0
+  property string onlineBpmSource: ""
+  property string bpmSourceUsed: ""
   property real beatPhase: 0
+
+  function resolveBpm() {
+    let nextBpm = 0;
+    let nextConf = 0;
+    let nextSrc = "";
+    if (root.beatReactivity && root.playing) {
+      if (root.bpmSource === "audio") {
+        nextBpm = root.audioBpm;
+        nextConf = root.audioBpmConf;
+        nextSrc = nextBpm > 20 ? "Audio" : "";
+      } else if (root.bpmSource === "online") {
+        if (root.onlineBpm > 20) {
+          nextBpm = root.onlineBpm;
+          nextConf = 0.9;
+          nextSrc = root.onlineBpmSource;
+        }
+      } else {
+        if (root.onlineBpm > 20) {
+          nextBpm = root.onlineBpm;
+          nextConf = 0.9;
+          nextSrc = root.onlineBpmSource;
+        } else if (root.audioBpmConf >= 0.25 && root.audioBpm > 20) {
+          nextBpm = root.audioBpm;
+          nextConf = root.audioBpmConf;
+          nextSrc = "Audio";
+        }
+      }
+    }
+    root.bpm = nextBpm;
+    root.bpmConfidence = nextConf;
+    root.bpmSourceUsed = nextSrc;
+    if (nextBpm <= 20) root.beatPhase = 0;
+  }
 
   function tick(dt) {
     const target = root.playing ? root.speedMax : root.speedMin;
@@ -188,19 +233,83 @@ Singleton {
     }
   }
 
+  // Resolve helper scripts relative to this file so the module works both as a
+  // standalone shell and embedded in another config (shellDir then points at
+  // the embedding config, not this module).
+  function scriptPath(rel) {
+    return decodeURIComponent(String(Qt.resolvedUrl(rel)).replace("file://", ""));
+  }
+
   // ---- live beat detection ----
   Process {
     id: beats
-    command: ["python3", Quickshell.shellDir + "/audio/beat.py"]
-    running: root.beatReactivity && root.active && root.playing
+    command: ["python3", root.scriptPath("audio/beat.py")]
+    running: root.beatReactivity && root.active && root.playing && root.bpmSource !== "online"
+    onRunningChanged: if (!running) {
+      root.audioBpm = 0;
+      root.audioBpmConf = 0;
+      root.resolveBpm();
+    }
     stdout: SplitParser {
       onRead: line => {
         try {
           const data = JSON.parse(line);
-          if (typeof data.bpm === "number") root.bpm = data.bpm;
+          if (typeof data.bpm === "number") root.audioBpm = data.bpm;
           if (typeof data.confidence === "number")
-            root.bpmConfidence = Math.max(0, Math.min(1, data.confidence));
+            root.audioBpmConf = Math.max(0, Math.min(1, data.confidence));
+          root.resolveBpm();
         } catch (e) { /* ignore non-JSON diagnostics */ }
+      }
+    }
+  }
+
+  readonly property string bpmTrackKey: title + "|" + artist + "|" + lyricsSource
+  function fetchOnlineBpm() {
+    if (!root.beatReactivity || !root.playing || root.bpmSource === "audio" || root.title === "") {
+      root.onlineBpm = 0;
+      root.onlineBpmSource = "";
+      root.resolveBpm();
+      return;
+    }
+    onlineBpmLookup.exec([
+      "python3", root.scriptPath("audio/online_bpm.py"),
+      "--title", root.title,
+      "--artist", root.artist,
+      "--source", root.lyricsSource,
+      "--track-key", root.bpmTrackKey
+    ]);
+  }
+  Timer {
+    id: bpmDebounce
+    interval: 250
+    onTriggered: root.fetchOnlineBpm()
+  }
+  onBpmTrackKeyChanged: {
+    root.onlineBpm = 0;
+    root.onlineBpmSource = "";
+    root.resolveBpm();
+    bpmDebounce.restart();
+  }
+  onBeatReactivityChanged: { bpmDebounce.restart(); resolveBpm(); saveTimer.restart(); }
+  onBpmSourceChanged: { bpmDebounce.restart(); resolveBpm(); saveTimer.restart(); }
+  onPlayingChanged: {
+    root.playbackStamp = Date.now();
+    if (root.playing) bpmDebounce.restart();
+    else resolveBpm();
+  }
+  Process {
+    id: onlineBpmLookup
+    command: []
+    stdout: StdioCollector {
+      onStreamFinished: {
+        let data;
+        try { data = JSON.parse(text); }
+        catch (e) { return; }
+        const key = data.trackKey || "";
+        if (key !== "" && key !== root.bpmTrackKey) return;
+        root.onlineBpm = typeof data.bpm === "number" ? data.bpm : 0;
+        root.onlineBpmSource = data.source || "";
+        root.resolveBpm();
       }
     }
   }
@@ -227,7 +336,7 @@ Singleton {
       return;
     }
     lyricsFetch.exec([
-      "python3", Quickshell.shellDir + "/lyrics/fetch.py",
+      "python3", root.scriptPath("lyrics/fetch.py"),
       "--title", root.title,
       "--artist", root.artist,
       "--album", root.album,
@@ -294,13 +403,13 @@ Singleton {
       fps: root.fps,
       beatReactivity: root.beatReactivity,
       beatStrength: root.beatStrength,
+      bpmSource: root.bpmSource,
       pauseOnFullscreen: root.pauseOnFullscreen,
       renderScale: root.renderScale,
       performanceMode: root.performanceMode,
       background: root.background,
       backgroundColor: root.backgroundColor,
       lyricsProvider: root.lyricsProvider,
-      appleMusicToken: root.appleMusicToken,
       lyricsEnabled: root.lyricsEnabled,
       lyricsSize: root.lyricsSize,
       lyricsPosition: root.lyricsPosition,
@@ -311,6 +420,8 @@ Singleton {
       lyricsWordSweep: root.lyricsWordSweep,
       lyricsShadow: root.lyricsShadow,
       lyricsWeight: root.lyricsWeight,
+      lyricsFont: root.lyricsFont,
+      lyricsUseSystemFont: root.lyricsUseSystemFont,
       lyricsGlow: root.lyricsGlow,
       lyricsBlur: root.lyricsBlur,
       lyricsOffsetMs: root.lyricsOffsetMs,
@@ -333,13 +444,13 @@ Singleton {
     if (typeof data.fps === "number") fps = Math.max(10, Math.min(240, data.fps));
     if (typeof data.beatReactivity === "boolean") beatReactivity = data.beatReactivity;
     if (typeof data.beatStrength === "number") beatStrength = Math.max(0, Math.min(2, data.beatStrength));
+    if (["auto", "audio", "online"].includes(data.bpmSource)) bpmSource = data.bpmSource;
     if (typeof data.pauseOnFullscreen === "boolean") pauseOnFullscreen = data.pauseOnFullscreen;
     if (typeof data.renderScale === "number") renderScale = Math.max(0.25, Math.min(1, data.renderScale));
     if (typeof data.performanceMode === "boolean") performanceMode = data.performanceMode;
     if (typeof data.background === "string") background = data.background;
     if (typeof data.backgroundColor === "string") backgroundColor = data.backgroundColor;
-    if (["cider", "lyricsplus", "lrclib", "netease", "qqmusic", "applemusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;
-    if (typeof data.appleMusicToken === "string") appleMusicToken = data.appleMusicToken.trim();
+    if (["cider", "lyricsplus", "lrclib", "netease", "qqmusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;
     if (typeof data.lyricsEnabled === "boolean") lyricsEnabled = data.lyricsEnabled;
     if (typeof data.lyricsSize === "number") lyricsSize = Math.max(14, Math.min(40, data.lyricsSize));
     if (typeof data.lyricsPosition === "number") lyricsPosition = Math.max(0.1, Math.min(0.9, data.lyricsPosition));
@@ -350,6 +461,8 @@ Singleton {
     if (typeof data.lyricsWordSweep === "boolean") lyricsWordSweep = data.lyricsWordSweep;
     if (typeof data.lyricsShadow === "boolean") lyricsShadow = data.lyricsShadow;
     if (["light", "regular", "semibold", "bold", "black"].includes(data.lyricsWeight)) lyricsWeight = data.lyricsWeight;
+    if (typeof data.lyricsFont === "string") lyricsFont = data.lyricsFont.trim();
+    if (typeof data.lyricsUseSystemFont === "boolean") lyricsUseSystemFont = data.lyricsUseSystemFont;
     if (typeof data.lyricsGlow === "number") lyricsGlow = Math.max(0, Math.min(1, data.lyricsGlow));
     if (typeof data.lyricsBlur === "number") lyricsBlur = Math.max(0, Math.min(2, data.lyricsBlur));
     if (typeof data.lyricsOffsetMs === "number") lyricsOffsetMs = Math.max(-3000, Math.min(3000, Math.round(data.lyricsOffsetMs)));
@@ -384,7 +497,6 @@ Singleton {
   onSaturationChanged: saveTimer.restart()
   onWallpaperOpacityChanged: saveTimer.restart()
   onFpsChanged: saveTimer.restart()
-  onBeatReactivityChanged: saveTimer.restart()
   onBeatStrengthChanged: saveTimer.restart()
   onPauseOnFullscreenChanged: saveTimer.restart()
   onRenderScaleChanged: saveTimer.restart()
@@ -402,15 +514,12 @@ Singleton {
   onLyricsWordSweepChanged: saveTimer.restart()
   onLyricsShadowChanged: saveTimer.restart()
   onLyricsWeightChanged: saveTimer.restart()
+  onLyricsFontChanged: saveTimer.restart()
+  onLyricsUseSystemFontChanged: saveTimer.restart()
   onLyricsGlowChanged: saveTimer.restart()
   onLyricsBlurChanged: saveTimer.restart()
   onLyricsOffsetMsChanged: saveTimer.restart()
   onLyricsHideWhenPausedChanged: saveTimer.restart()
-  onAppleMusicTokenChanged: {
-    saveTimer.restart();
-    // A new token may unlock Apple Music results for the current track.
-    if (root.lyricsEnabled && !root._applying) lyricsDebounce.restart();
-  }
   Timer {
     id: saveTimer
     interval: 400
@@ -452,6 +561,8 @@ Singleton {
         opacity: root.wallpaperOpacity,
         bpm: Math.round(root.bpm * 10) / 10,
         bpmConfidence: Math.round(root.bpmConfidence * 100) / 100,
+        bpmSource: root.bpmSource,
+        bpmSourceUsed: root.bpmSourceUsed,
         lyricsEnabled: root.lyricsEnabled,
         lyricsProvider: root.lyricsProvider,
         lyricsProviderUsed: root.lyricsProviderUsed,

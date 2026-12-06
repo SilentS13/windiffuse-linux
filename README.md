@@ -17,8 +17,8 @@ fade → 8× Kawase soften → domain-warped fbm → post.
 - Artwork from **any MPRIS player** — Cider, Spotify, VLC, browser tabs, …
 - **Blur / fluted-glass / none** post modes on the Windows shader pipeline.
 - **Live beats**: 4-band spectral-flux BPM detector with a tempo-matched pulse.
-- **Wallpaper lyrics** from Cider (Apple Music), LyricsPlus, LRCLIB, NetEase,
-  QQ Music and Apple Music — word-by-word sweep, duet sides, waiting dots,
+- **Wallpaper lyrics** from Cider (Apple Music), LyricsPlus, LRCLIB, NetEase
+  and QQ Music — word-by-word sweep, duet sides, waiting dots,
   album-palette tint, and version-aware matching so remixes stay on their own
   sheet. Cider needs a one-time approval in its consent dialog.
 - 1.4 s smootherstep crossfade, triangular dither, 16-bit buffers, up to 240 fps.
@@ -56,7 +56,7 @@ numpy enable beats; `python3` enables lyrics.
 ## Documentation
 
 - [Installation](docs/install.md) — requirements, packages, AUR, autostart, systemd
-- [Configuration](docs/configuration.md) — every config key, IPC, Apple Music and Cider tokens
+- [Configuration](docs/configuration.md) — every config key, IPC and the Cider token
 - [Wallpaper lyrics](docs/lyrics.md) — providers, matching, presentation
 - [Troubleshooting](docs/troubleshooting.md)
 

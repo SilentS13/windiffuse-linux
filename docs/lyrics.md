@@ -7,8 +7,8 @@ lyrics over the fluid.
 
 ## Providers
 
-Lyrics come from Cider (Apple Music), LyricsPlus, LRCLIB, NetEase, QQ Music
-or Apple Music. `lyricsProvider` chooses the first one tried; the rest are
+Lyrics come from Cider (Apple Music), LyricsPlus, LRCLIB, NetEase
+or QQ Music. `lyricsProvider` chooses the first one tried; the rest are
 fallbacks. They are fetched, parsed and cached locally by
 `shell/lyrics/fetch.py` (cache at `~/.cache/diffuse/lyrics-cache.json`). Only
 synced (timestamped) lyrics are shown; plain text results are discarded.
@@ -18,9 +18,6 @@ playing. Pick **Cider** as the source and Cider asks once whether Diffuse may
 read its lyrics; approve it and the token is kept in
 `~/.config/diffuse/cider-token`. Cider's sheet carries Apple Music word timing,
 background-vocal rows and duet sides.
-
-Apple Music needs a MusicKit developer token and is skipped without one. See
-[configuration](configuration.md#apple-music-token) for the lookup order.
 
 ## Matching the playing release
 

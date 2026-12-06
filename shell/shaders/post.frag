@@ -59,7 +59,10 @@ vec4 sampleGlass(vec2 uv) {
     vec2 inputUV = vec2(inputSegmentStart + compressedX * inputSegmentWidth, uv.y);
 
     vec4 color = texture(src, inputUV);
-    float gradientStrength = smoothstep(0.8, 1.0, uv.y);
+    // Match Diffuse's top vignette: Qt's qt_TexCoord0.y is y-down (0 = top),
+    // while the original OpenGL shader had 1.0 at the top.
+    float gradY = 1.0 - uv.y;
+    float gradientStrength = smoothstep(0.8, 1.0, gradY);
     color = mix(color, vec4(0.0, 0.0, 0.0, 0.5), gradientStrength * 0.5);
     float rightGradientStrength = smoothstep(0.8, 1.0, localUVx);
     color = mix(color, vec4(0.0, 0.0, 0.0, rightGradientStrength), rightGradientStrength * lightStrength);

@@ -21,7 +21,7 @@ if [[ "$desktop" == *gnome* ]]; then
 fi
 shopt -u nocasematch
 
-for shader in fade kawase post warp; do
+for shader in fade kawase lyricblur post warp; do
   [[ -f "$REPO/shell/shaders/$shader.frag.qsb" ]] \
     || die "missing $shader.frag.qsb; run ./build-shaders.sh first"
 done
