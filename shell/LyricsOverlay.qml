@@ -83,12 +83,20 @@ Item {
     function onLyricsLinesChanged() { root.resetLines(); }
   }
 
+  function clearLineVisibility() {
+    for (let i = 0; i < linesRepeater.count; i++) {
+      const d = root.delegateAt(i);
+      if (d) d.visible = false;
+    }
+  }
+
   function resetLines() {
     root.anims = ({});
     root.targets = ({});
     root.anchorIndex = -1;
     root.activeIndex = -1;
     root.activeSet = ({});
+    root.clearLineVisibility();
   }
 
   function lineEnd(line) {
@@ -289,6 +297,7 @@ Item {
       root.layoutKey = layoutKey;
       root.anims = ({});
       root.targets = ({});
+      root.clearLineVisibility();
     }
 
     // ---- anchor change ----
@@ -305,6 +314,7 @@ Item {
         enterShift = root.distanceBetween(root.anchorIndex, anchor);
       } else {
         root.anims = ({});
+        root.clearLineVisibility();
       }
       root.anchorIndex = anchor;
     }
@@ -464,10 +474,15 @@ Item {
     for (let i = 0; i < n; i++) {
       if (i >= first && i <= last) continue;
       const a = root.anims[i];
-      if (!a) continue;
+      if (!a) {
+        const d = root.delegateAt(i);
+        if (d && d.visible) d.visible = false;
+        continue;
+      }
       a.alpha += (0 - a.alpha) * fadeRate;
       if (a.alpha < 0.01) {
         a.alpha = 0;
+        delete root.anims[i];
         const d = root.delegateAt(i);
         if (d) d.visible = false;
       } else {
@@ -729,8 +744,8 @@ Item {
 
   function applyBackdropLuminance(raw) {
     root.backdropLum = root.backdropLum < 0 ? raw : root.backdropLum * 0.55 + raw * 0.45;
-    if (!root.darkText && root.backdropLum > 0.32) root.darkText = true;
-    else if (root.darkText && root.backdropLum < 0.20) root.darkText = false;
+    if (!root.darkText && root.backdropLum > 0.50) root.darkText = true;
+    else if (root.darkText && root.backdropLum < 0.36) root.darkText = false;
     root.applyTint();
   }
 

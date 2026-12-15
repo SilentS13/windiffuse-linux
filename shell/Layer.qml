@@ -17,6 +17,8 @@ Item {
   property bool awaitingArt: false
   property real frameAccum: 0
   property int ditherFrame: 0
+  property real grainClock: 0
+  property vector2d grainOffset: Qt.vector2d(0, 0)
 
   opacity: showing ? controller.wallpaperOpacity : 0
   visible: opacity > 0.001
@@ -32,6 +34,13 @@ Item {
       root.frameAccum = 0;
       root.controller.tick(dt);
       root.ditherFrame = (root.ditherFrame + 1) % 4096;
+      if (root.controller.grainAmount > 0 && root.controller.grainAnimated) {
+        root.grainClock += dt;
+        if (root.grainClock >= 1 / 24) {
+          root.grainClock = root.grainClock % (1 / 24);
+          root.grainOffset = Qt.vector2d(Math.random() * 4096, Math.random() * 4096);
+        }
+      }
     }
   }
 
@@ -158,6 +167,9 @@ Item {
     property real u_glass: root.controller.postProcessing === "glass" ? 1 : 0
     property real u_numSegments: 16 * (root.width / Math.max(1, root.height))
     property real u_ditherFrame: root.ditherFrame
+    property real u_grainAmount: root.controller.grainAmount * 0.18
+    property real u_grainSize: root.controller.grainSize
+    property vector2d u_grainOffset: root.grainOffset
   }
 
   Connections {

@@ -14,6 +14,8 @@ layout(std140, binding = 0) uniform buf {
     vec4 u_bg;     // active, row top, row bottom, sweep x
     vec4 u_flow;   // feather px, lift px, background top px, unsung alpha
     vec4 u_shadow; // enabled, drop px, strength, blur px
+    vec4 u_glow;   // base glow, held glow, radius px, 0
+    vec4 u_tint;   // rgb tint, 0
     float u_dimBg; // unsung alpha for the background-vocal row
 };
 
@@ -85,5 +87,17 @@ void main() {
         shadowA = sampleBlurred(suv, sr, max(u_blur + abs(u_edge), u_shadow.w)).a * u_shadow.z;
     }
     float outA = src.a + shadowA * (1.0 - src.a);
-    fragColor = vec4(src.rgb, outA) * shade * qt_Opacity;
+    vec3 outRgb = src.rgb * shade;
+
+    // Additive luminous halo (matching Diffuse's WallpaperLyricsOverlay):
+    // wide blurred alpha added outside the glyphs so held words glow without
+    // washing out or getting buried behind the black drop shadow.
+    float glowStrength = (u_glow.x + u_glow.y) * lit;
+    if (glowStrength > 0.005) {
+        float gr = sqrt(radius * radius + u_glow.z * u_glow.z);
+        float haloA = sampleBlurred(uv, gr, max(u_blur + abs(u_edge), u_glow.z)).a;
+        outRgb += u_tint.rgb * haloA * (1.0 - src.a) * min(glowStrength, 1.0) * 0.8 * shade;
+    }
+
+    fragColor = vec4(outRgb, outA * shade) * qt_Opacity;
 }

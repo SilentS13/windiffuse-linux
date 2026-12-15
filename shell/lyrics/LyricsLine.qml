@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 
 // One lyric line: an unsung, dimmed base and per-row clipped reveals that sweep
 // left-to-right across wrapped lines as words are sung (Diffuse 1.5.0 parity).
@@ -38,6 +37,7 @@ Item {
   readonly property bool bgActive: bgText !== "" && bgSweep.active && !bgSweepDone
   readonly property bool flowActive: mainActive || bgActive
   readonly property bool shadowOn: shadowEnabled && !darkText
+  readonly property bool glowOn: glow > 0.01 && !darkText
   readonly property real mainOffsetX: hAlign === "right" ? width - mainBoxW
       : hAlign === "left" ? 0 : (width - mainBoxW) / 2
   readonly property real bgOffsetX: hAlign === "right" ? width - bgBoxW
@@ -160,7 +160,7 @@ Item {
     y: -line.blurPad
     width: line.width + line.blurPad * 2
     height: line.implicitHeight + line.blurPad * 2
-    layer.enabled: line.useBlur || line.flowActive || line.shadowOn
+    layer.enabled: line.useBlur || line.flowActive || line.shadowOn || line.glowOn
     layer.smooth: true
     layer.effect: ShaderEffect {
       fragmentShader: "../shaders/lyricblur.frag.qsb"
@@ -190,6 +190,12 @@ Item {
           line.fontPx * 0.06,
           0.55,
           line.fontPx * 0.23)
+      property vector4d u_glow: Qt.vector4d(
+          line.glowOn ? line.glow * 0.35 : 0,
+          line.glowOn ? line.glow * line.heldGlow : 0,
+          line.fontPx * 0.22,
+          0)
+      property vector4d u_tint: Qt.vector4d(line.tint.r, line.tint.g, line.tint.b, 1)
       property real u_dimBg: 0.5
     }
 
@@ -235,100 +241,5 @@ Item {
         horizontalAlignment: line.alignMode()
       }
     }
-  }
-
-  // Soft halo behind the already-sung words (including wrapped rows + background
-  // vocals), swelling from base glow (0.35) up to full glow on long held words.
-  Item {
-    id: glowSrc
-    width: line.width
-    height: line.implicitHeight
-    visible: false
-
-    Item {
-      width: line.width
-      height: (!line.mainSweep.active || line.mainSweepDone) ? mainBase.implicitHeight : line.mainSweep.y
-      clip: true
-      visible: height > 0.5
-      TextEdit {
-        x: line.mainOffsetX
-        width: line.mainBoxW
-        readOnly: true; activeFocusOnPress: false; selectByMouse: false; cursorVisible: false
-        textFormat: TextEdit.PlainText; wrapMode: TextEdit.WordWrap
-        leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
-        text: line.text
-        font.family: line.fontFamily; font.pixelSize: line.fontPx; font.weight: line.fontWeight
-        color: line.tint
-        horizontalAlignment: line.alignMode()
-      }
-    }
-    Item {
-      y: line.mainSweep.y
-      width: line.mainOffsetX + line.mainSweep.x
-      height: line.mainSweep.h
-      clip: true
-      visible: line.mainSweep.active && !line.mainSweepDone && width > 0.5
-      TextEdit {
-        x: line.mainOffsetX
-        y: -parent.y
-        width: line.mainBoxW
-        readOnly: true; activeFocusOnPress: false; selectByMouse: false; cursorVisible: false
-        textFormat: TextEdit.PlainText; wrapMode: TextEdit.WordWrap
-        leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
-        text: line.text
-        font.family: line.fontFamily; font.pixelSize: line.fontPx; font.weight: line.fontWeight
-        color: line.tint
-        horizontalAlignment: line.alignMode()
-      }
-    }
-    Item {
-      y: bgBase.y
-      width: line.width
-      height: (!line.bgSweep.active || line.bgSweepDone) ? bgBase.implicitHeight : line.bgSweep.y
-      clip: true
-      visible: line.bgText !== "" && height > 0.5
-      TextEdit {
-        x: line.bgOffsetX
-        width: line.bgBoxW
-        readOnly: true; activeFocusOnPress: false; selectByMouse: false; cursorVisible: false
-        textFormat: TextEdit.PlainText; wrapMode: TextEdit.WordWrap
-        leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
-        text: line.bgText
-        font.family: line.fontFamily; font.pixelSize: line.fontPx * 0.72; font.weight: line.fontWeight
-        color: line.tint
-        opacity: 0.82
-        horizontalAlignment: line.alignMode()
-      }
-    }
-    Item {
-      y: bgBase.y + line.bgSweep.y
-      width: line.bgOffsetX + line.bgSweep.x
-      height: line.bgSweep.h
-      clip: true
-      visible: line.bgText !== "" && line.bgSweep.active && !line.bgSweepDone && width > 0.5
-      TextEdit {
-        x: line.bgOffsetX
-        y: -line.bgSweep.y
-        width: line.bgBoxW
-        readOnly: true; activeFocusOnPress: false; selectByMouse: false; cursorVisible: false
-        textFormat: TextEdit.PlainText; wrapMode: TextEdit.WordWrap
-        leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
-        text: line.bgText
-        font.family: line.fontFamily; font.pixelSize: line.fontPx * 0.72; font.weight: line.fontWeight
-        color: line.tint
-        opacity: 0.82
-        horizontalAlignment: line.alignMode()
-      }
-    }
-  }
-  MultiEffect {
-    source: glowSrc
-    anchors.fill: glowSrc
-    z: -1
-    visible: line.glow > 0.01 && !line.darkText
-    blurEnabled: true
-    blur: 0.65
-    blurMax: Math.max(4, line.fontPx * 0.5)
-    opacity: Math.min(1, line.glow * (0.35 + line.heldGlow)) * 0.65
   }
 }

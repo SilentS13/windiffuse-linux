@@ -15,6 +15,9 @@
   "pauseOnFullscreen": true,
   "renderScale": 0.5,
   "performanceMode": true,
+  "grainAmount": 0,
+  "grainSize": 1.5,
+  "grainAnimated": true,
   "background": "",
   "backgroundColor": "#0b101c",
 

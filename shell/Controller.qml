@@ -28,6 +28,9 @@ Singleton {
   property bool pauseOnFullscreen: true
   property real renderScale: 0.5
   property bool performanceMode: true
+  property real grainAmount: 0
+  property real grainSize: 1.5
+  property bool grainAnimated: true
 
   // ---- wallpaper lyrics (Diffuse 1.4.0) ----
   property bool lyricsEnabled: false
@@ -68,19 +71,89 @@ Singleton {
   readonly property real durationMs: (activePlayer?.length ?? 0) * 1000
   readonly property real playbackPositionMs: (activePlayer?.position ?? 0) * 1000
   property double playbackStamp: Date.now()
+  property real syncedPositionMs: -1
+  property double syncedStamp: 0
+  readonly property bool isCiderPlayer: root.lyricsSource.toLowerCase().indexOf("cider") >= 0
+  readonly property string mprisPlayerArg: {
+    const d = clean(activePlayer?.dbusName);
+    if (d.indexOf("org.mpris.MediaPlayer2.") === 0)
+      return d.slice("org.mpris.MediaPlayer2.".length);
+    return isCiderPlayer ? "cider" : "";
+  }
+
+  function pollMprisPosition() {
+    if (!root.activePlayer || !root.playing || positionProbe.running) return;
+    const p = root.mprisPlayerArg;
+    positionProbe.expectedTitle = root.title;
+    positionProbe.reqStart = Date.now();
+    positionProbe.command = p !== "" ? ["playerctl", "-p", p, "position"] : ["playerctl", "position"];
+    positionProbe.running = true;
+  }
+
+  Process {
+    id: positionProbe
+    property string expectedTitle: ""
+    property double reqStart: 0
+    command: ["playerctl", "position"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (root.title !== positionProbe.expectedTitle || !root.playing) return;
+        const sec = parseFloat(text.trim());
+        if (isNaN(sec) || sec < 0) return;
+        const now = Date.now();
+        const rtt = Math.max(0, Math.min(300, now - positionProbe.reqStart));
+        const measured = sec * 1000 + rtt * 0.5;
+        if (root.syncedPositionMs < 0 || Math.abs(measured - root.lyricsClock()) > 150) {
+          root.syncedPositionMs = measured;
+          root.syncedStamp = now;
+        }
+      }
+    }
+  }
+
+  Timer {
+    id: timelinePoll
+    interval: 1200
+    repeat: true
+    triggeredOnStart: true
+    running: root.playing && root.lyricsEnabled && root.activePlayer !== null
+    onTriggered: root.pollMprisPosition()
+  }
 
   // Re-anchor the extrapolation clock whenever MPRIS reports a new position,
   // playback state flips, or the active track/player changes.
   Connections {
     target: root.activePlayer
-    function onPositionChanged() { root.playbackStamp = Date.now(); }
-    function onIsPlayingChanged() { root.playbackStamp = Date.now(); }
-    function onTrackTitleChanged() { root.playbackStamp = Date.now(); }
+    function onPositionChanged() {
+      root.playbackStamp = Date.now();
+      if (root.playing) root.pollMprisPosition();
+    }
+    function onIsPlayingChanged() {
+      root.playbackStamp = Date.now();
+      if (root.playing) root.pollMprisPosition();
+      else if (root.syncedPositionMs >= 0) {
+        root.syncedPositionMs = root.lyricsClock();
+        root.syncedStamp = Date.now();
+      }
+    }
+    function onTrackTitleChanged() {
+      root.playbackStamp = Date.now();
+      root.syncedPositionMs = -1;
+      if (root.playing) root.pollMprisPosition();
+    }
   }
-  onActivePlayerChanged: root.playbackStamp = Date.now()
+  onActivePlayerChanged: {
+    root.playbackStamp = Date.now();
+    root.syncedPositionMs = -1;
+  }
 
   // Extrapolated playback clock the overlay renders against (ms).
   function lyricsClock() {
+    if (root.syncedPositionMs >= 0) {
+      if (!root.playing) return root.syncedPositionMs;
+      const spos = root.syncedPositionMs + Math.max(0, Date.now() - root.syncedStamp);
+      return root.durationMs > 0 ? Math.min(spos, root.durationMs) : spos;
+    }
     const base = root.playbackPositionMs;
     if (!root.playing) return base;
     const pos = base + Math.max(0, Date.now() - root.playbackStamp);
@@ -407,6 +480,9 @@ Singleton {
       pauseOnFullscreen: root.pauseOnFullscreen,
       renderScale: root.renderScale,
       performanceMode: root.performanceMode,
+      grainAmount: root.grainAmount,
+      grainSize: root.grainSize,
+      grainAnimated: root.grainAnimated,
       background: root.background,
       backgroundColor: root.backgroundColor,
       lyricsProvider: root.lyricsProvider,
@@ -448,6 +524,9 @@ Singleton {
     if (typeof data.pauseOnFullscreen === "boolean") pauseOnFullscreen = data.pauseOnFullscreen;
     if (typeof data.renderScale === "number") renderScale = Math.max(0.25, Math.min(1, data.renderScale));
     if (typeof data.performanceMode === "boolean") performanceMode = data.performanceMode;
+    if (typeof data.grainAmount === "number") grainAmount = Math.max(0, Math.min(1, data.grainAmount));
+    if (typeof data.grainSize === "number") grainSize = Math.max(1, Math.min(4, data.grainSize));
+    if (typeof data.grainAnimated === "boolean") grainAnimated = data.grainAnimated;
     if (typeof data.background === "string") background = data.background;
     if (typeof data.backgroundColor === "string") backgroundColor = data.backgroundColor;
     if (["cider", "lyricsplus", "lrclib", "netease", "qqmusic"].includes(data.lyricsProvider)) lyricsProvider = data.lyricsProvider;

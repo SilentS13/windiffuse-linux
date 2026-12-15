@@ -14,6 +14,9 @@ layout(std140, binding = 0) uniform buf {
     float u_numSegments;
     vec2 u_pixel;
     float u_ditherFrame;
+    float u_grainAmount;
+    float u_grainSize;
+    vec2 u_grainOffset;
 };
 
 layout(binding = 1) uniform sampler2D src;
@@ -28,6 +31,24 @@ float ditherHash(vec2 p) {
 vec3 finish(vec3 rgb) {
     float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     return max(vec3(0.0), mix(vec3(luma), rgb, u_saturation));
+}
+
+float grainCell(vec2 cell) {
+    return ditherHash(cell) + ditherHash(cell + vec2(53.71)) - 1.0;
+}
+
+float filmGrain(vec2 pixel) {
+    vec2 p = (pixel - 0.5) / max(u_grainSize, 1.0) + u_grainOffset;
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = grainCell(i);
+    float b = grainCell(i + vec2(1.0, 0.0));
+    float c = grainCell(i + vec2(0.0, 1.0));
+    float d = grainCell(i + vec2(1.0, 1.0));
+    float n = mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    vec2 w = u * u + (1.0 - u) * (1.0 - u);
+    return n * inversesqrt(w.x * w.y);
 }
 
 vec4 sampleBlur(vec2 uv) {
@@ -83,6 +104,12 @@ void main() {
     // keeps the longest flat run near the dither cell size instead of the
     // band width, which removes it for both the eye and static screenshots.
     vec2 pixel = floor(qt_TexCoord0 * u_pixel);
+    if (u_grainAmount > 0.0) {
+        float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float response = mix(0.45, 1.0, smoothstep(0.0, 0.25, luma))
+                       * mix(1.0, 0.5, smoothstep(0.55, 1.0, luma));
+        c.rgb = max(vec3(0.0), c.rgb + filmGrain(pixel) * u_grainAmount * response);
+    }
     // A per-frame shift turns the dither into temporal noise: on the live screen
     // the eye averages successive frames, so even the ~13px residual plateau of
     // the static pattern disappears. On a still screenshot it is still +-2 LSB.
